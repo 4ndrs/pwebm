@@ -47,7 +47,7 @@ const getTimestampString = ({ start, end }: PureMPVData["timestamps"]) =>
 
 const getCropboxString = (cropbox: PureMPVData["cropbox"]) =>
   cropboxIsSet(cropbox)
-    ? `-lavfi crop=${cropbox.w}:${cropbox.h}:${cropbox.x}:${cropbox.y}`
+    ? `-vf crop=${cropbox.w}:${cropbox.h}:${cropbox.x}:${cropbox.y}`
     : "";
 
 const encode = (params: string) => {
