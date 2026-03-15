@@ -211,7 +211,7 @@ const options = {
   params1: "",
   params2: "-c:v libx264 -crf 18",
   burnSubs: false,
-  inputSeeking: true,
+  inputSeeking: false,
   showEncodingStatus: false,
 
   // keybindings

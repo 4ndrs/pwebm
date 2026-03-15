@@ -5,5 +5,7 @@
 - [x] add option for subs
 - [x] add option to change toggle subs keybinding
 - [x] add option to change toggle status keybinding
-- [ ] fix CI (install deps & build with bun)
+- [x] fix CI (install deps & build with bun)
+- [ ] mpv drops frames when showing the status
+- [x] make it output seeking as default
 - [ ] update docs
