@@ -114,7 +114,7 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
     expect(result.stderr).toContain('Error in option "cpuUsed"');
   });
 
-  test("another invocation can read status and stop an active encode", async () => {
+  test("status includes newly queued requests before the active pass advances", async () => {
     // Hold FFmpeg at the first pass without relying on encoding speed.
     const fifo = run("mkfifo", "input.fifo");
     expect(fifo.status, fifo.stderr).toBe(0);
@@ -139,6 +139,16 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
         stage: "FIRST-PASS",
         current: 1,
         total: 1,
+        tries: 1,
+      });
+
+      const queued = pwebm("-i", "input.fifo", "-to", "1", "next.webm");
+      expect(queued.status, queued.stderr).toBe(0);
+      const updated = pwebm("-status");
+      expect(updated.status, updated.stderr).toBe(0);
+      expect(JSON.parse(updated.stdout)).toEqual({
+        ...JSON.parse(status.stdout),
+        total: 2,
       });
 
       const stop = pwebm("-kill");

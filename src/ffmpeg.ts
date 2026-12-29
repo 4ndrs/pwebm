@@ -295,7 +295,7 @@ const encode = async (args: ArgsSchema) => {
       },
     );
 
-    status.updateFirstPass(undefined, triesCount);
+    status.updateFirstPass(triesCount);
 
     logger.info("Executing: " + firstPassCmd.join(" "));
 
