@@ -1,6 +1,7 @@
 # Testing pwebm
 
 On Linux or macOS, install Bun and put `ffmpeg` and `ffprobe` on PATH.
+The status test uses the Unix `mkfifo` utility.
 The FFmpeg build needs the test source filter, FFV1, libvpx and libvpx-vp9.
 CI uses Bun 1.5.0. Run these commands from the repository root.
 
@@ -26,6 +27,9 @@ isolate the shared named pipe there.
   FFprobe checks the output codec and frame count. A configured VP8 encoder
   should take effect, and a CLI override should win while keeping the
   configured output directory.
+- With FFmpeg waiting for input on a private FIFO, a second CLI invocation
+  should report the first pass through `-status` and stop it through `-kill`.
+  An output stop time should also work with a generated filename.
 - Normal shutdown should leave no socket or error output. On Bun 1.5.0,
   the socket test reproduces the spurious cleanup error in pwebm 1.0.0.
 

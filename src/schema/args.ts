@@ -14,7 +14,7 @@ export const ArgsSchema = ConfigSchema.merge(
     ),
     output: z
       .object({
-        file: z.string().optional().transform(expandHome),
+        file: z.string().transform(expandHome).optional(),
         stopTime: z.string().optional(),
         startTime: z.string().optional(),
       })

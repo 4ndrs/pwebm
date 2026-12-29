@@ -13,10 +13,16 @@ import { join } from "node:path";
 const cli = join(import.meta.dir, "..", "pwebm");
 let home: string;
 
-function run(command: string, ...args: string[]) {
-  const result = spawnSync(command, args, {
+function sandbox() {
+  return {
     cwd: home,
     env: { PATH: process.env.PATH, HOME: home, TMPDIR: home },
+  };
+}
+
+function run(command: string, ...args: string[]) {
+  const result = spawnSync(command, args, {
+    ...sandbox(),
     encoding: "utf8",
     timeout: 15_000,
   });
@@ -34,6 +40,13 @@ function configure(toml: string) {
   writeFileSync(join(dir, "config.toml"), toml);
 }
 
+function generatedWebm(directory: string) {
+  const files = readdirSync(directory);
+  expect(files).toHaveLength(1);
+  expect(files[0]).toEndWith(".webm");
+  return join(directory, files[0]);
+}
+
 function createInput() {
   const input = run(
     "ffmpeg", "-v", "error", "-f", "lavfi", "-i",
@@ -42,14 +55,14 @@ function createInput() {
   expect(input.status, input.stderr).toBe(0);
 }
 
-function expectVideo(file: string, codec: string) {
+function expectVideo(file: string, codec: string, frames = 12) {
   const probe = run(
     "ffprobe", "-v", "error", "-count_frames", "-show_entries",
     "stream=codec_name,nb_read_frames", "-of", "json", file,
   );
   expect(probe.status, probe.stderr).toBe(0);
   expect(JSON.parse(probe.stdout).streams).toEqual([
-    { codec_name: codec, nb_read_frames: "12" },
+    { codec_name: codec, nb_read_frames: String(frames) },
   ]);
 }
 
@@ -85,6 +98,43 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
     expect(result.stderr).toContain('Error in option "cpuUsed"');
   });
 
+  test("another invocation can read status and stop an active encode", async () => {
+    // Hold FFmpeg at the first pass without relying on encoding speed.
+    const fifo = run("mkfifo", "input.fifo");
+    expect(fifo.status, fifo.stderr).toBe(0);
+    const main = Bun.spawn(
+      [process.execPath, cli, "-i", "input.fifo", "-to", "1", "output.webm"],
+      { ...sandbox(), stdout: "ignore", stderr: "ignore" },
+    );
+
+    const stopIfStuck = setTimeout(() => main.kill("SIGTERM"), 15_000);
+    try {
+      const deadline = Date.now() + 5_000;
+      while (!existsSync(join(home, "pwebm.sock"))) {
+        if (main.exitCode !== null || Date.now() >= deadline) {
+          throw new Error("The main instance did not start listening");
+        }
+        await Bun.sleep(10);
+      }
+
+      const status = pwebm("-status");
+      expect(status.status, status.stderr).toBe(0);
+      expect(JSON.parse(status.stdout)).toMatchObject({
+        stage: "FIRST-PASS",
+        current: 1,
+        total: 1,
+      });
+
+      const stop = pwebm("-kill");
+      expect(stop.status, stop.stderr).toBe(0);
+      expect(await main.exited).toBe(0);
+    } finally {
+      clearTimeout(stopIfStuck);
+      if (main.exitCode === null) main.kill("SIGTERM");
+      await main.exited;
+    }
+  }, 30_000);
+
   test("encodes VP9 and shuts down without a socket error", () => {
     createInput();
     const encoded = pwebm("-i", "input.mkv", "output.webm");
@@ -93,6 +143,17 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
     expect(existsSync(join(home, "pwebm.sock"))).toBe(false);
 
     expectVideo("output.webm", "vp9");
+  }, 30_000);
+
+  test("output seeking works without an explicit output filename", () => {
+    createInput();
+    configure('videoPath = "~/clips"');
+    const clips = join(home, "clips");
+    mkdirSync(clips);
+
+    const encoded = pwebm("-i", "input.mkv", "-to", "00:00:00.500");
+    expect(encoded.status, encoded.stderr).toBe(0);
+    expectVideo(generatedWebm(clips), "vp9", 6);
   }, 30_000);
 
   test("uses the encoder set in the TOML file", () => {
@@ -111,9 +172,6 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
 
     const encoded = pwebm("-i", "input.mkv", "-c:v", "libvpx-vp9");
     expect(encoded.status, encoded.stderr).toBe(0);
-    const files = readdirSync(clips);
-    expect(files).toHaveLength(1);
-    expect(files[0]).toEndWith(".webm");
-    expectVideo(join(clips, files[0]), "vp9");
+    expectVideo(generatedWebm(clips), "vp9");
   }, 30_000);
 });

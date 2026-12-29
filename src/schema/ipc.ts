@@ -4,12 +4,12 @@ import { StatusSchema } from "./status";
 
 const KillRequest = z.object({
   type: z.literal("kill"),
-  data: z.undefined(),
+  data: z.undefined().optional(),
 });
 
 const StatusRequest = z.object({
   type: z.literal("status"),
-  data: z.undefined(),
+  data: z.undefined().optional(),
 });
 
 const EnqueueRequest = z.object({
@@ -30,7 +30,7 @@ const StatusOKResponse = z.object({
 
 const StatusFAILResponse = z.object({
   type: z.literal("status"),
-  data: z.undefined(),
+  data: z.undefined().optional(),
   success: z.literal(false),
 });
 
