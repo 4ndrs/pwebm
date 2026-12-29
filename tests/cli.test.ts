@@ -40,6 +40,13 @@ function configure(toml: string) {
   writeFileSync(join(dir, "config.toml"), toml);
 }
 
+function generatedWebm(directory: string) {
+  const files = readdirSync(directory);
+  expect(files).toHaveLength(1);
+  expect(files[0]).toEndWith(".webm");
+  return join(directory, files[0]);
+}
+
 function createInput() {
   const input = run(
     "ffmpeg", "-v", "error", "-f", "lavfi", "-i",
@@ -146,9 +153,7 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
 
     const encoded = pwebm("-i", "input.mkv", "-to", "00:00:00.500");
     expect(encoded.status, encoded.stderr).toBe(0);
-    const files = readdirSync(clips);
-    expect(files).toHaveLength(1);
-    expectVideo(join(clips, files[0]), "vp9", 6);
+    expectVideo(generatedWebm(clips), "vp9", 6);
   }, 30_000);
 
   test("uses the encoder set in the TOML file", () => {
@@ -167,9 +172,6 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
 
     const encoded = pwebm("-i", "input.mkv", "-c:v", "libvpx-vp9");
     expect(encoded.status, encoded.stderr).toBe(0);
-    const files = readdirSync(clips);
-    expect(files).toHaveLength(1);
-    expect(files[0]).toEndWith(".webm");
-    expectVideo(join(clips, files[0]), "vp9");
+    expectVideo(generatedWebm(clips), "vp9");
   }, 30_000);
 });
