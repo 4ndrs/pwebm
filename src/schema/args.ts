@@ -5,6 +5,8 @@ import { ConfigSchema } from "./config";
 
 export const ArgsSchema = ConfigSchema.merge(
   z.object({
+    // Capture the caller's directory before sending the request to the queue.
+    cwd: z.string().default(() => process.cwd()),
     inputs: z.array(
       z.object({
         file: z.string().transform(expandHome),

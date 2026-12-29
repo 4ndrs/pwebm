@@ -40,7 +40,8 @@ const printUsage = () => {
 ${DESCRIPTION}
 
 Positional arguments:
-  [outfile]                 The output file. If not specified, a generated unix timestamp as filename will be used
+  [outfile]                 The output file. Relative paths use the submitting directory, even when queued.
+                            If not specified, a generated unix timestamp as filename will be used
                             and saved to the directory set in the --video-path option
 
 Options:
