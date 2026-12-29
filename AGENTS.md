@@ -32,7 +32,8 @@ Never send `-kill` or test requests to a user's queue.
   pending manual tests. Keep personal paths, media and credentials private.
 - CI runs on main and owner PRs from this repository. Review external
   contributions manually. Keep fork workflow approval required for all
-  external contributors.
+  external contributors. Keep GitHub’s default event protections. Use
+  `pull_request` with both the owner and same-repository checks for PR jobs.
 - After CI passes, apply `needs-testing`. Only the owner applies `tested` or
   `changes-requested`. Remove `tested` before pushing revisions. Verify the
   owner event, recorded SHA and current checks before an authorized merge.
