@@ -42,13 +42,15 @@ function createInput() {
   expect(input.status, input.stderr).toBe(0);
 }
 
-function streams(file: string) {
+function expectVideo(file: string, codec: string) {
   const probe = run(
     "ffprobe", "-v", "error", "-count_frames", "-show_entries",
     "stream=codec_name,nb_read_frames", "-of", "json", file,
   );
   expect(probe.status, probe.stderr).toBe(0);
-  return JSON.parse(probe.stdout).streams;
+  expect(JSON.parse(probe.stdout).streams).toEqual([
+    { codec_name: codec, nb_read_frames: "12" },
+  ]);
 }
 
 // Windows uses a shared named pipe that TMPDIR cannot isolate.
@@ -90,9 +92,7 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
     expect(encoded.stderr).toBe("");
     expect(existsSync(join(home, "pwebm.sock"))).toBe(false);
 
-    expect(streams("output.webm")).toEqual([
-      { codec_name: "vp9", nb_read_frames: "12" },
-    ]);
+    expectVideo("output.webm", "vp9");
   }, 30_000);
 
   test("uses the encoder set in the TOML file", () => {
@@ -100,9 +100,7 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
     configure('encoder = "libvpx"');
     const encoded = pwebm("-i", "input.mkv", "configured.webm");
     expect(encoded.status, encoded.stderr).toBe(0);
-    expect(streams("configured.webm")).toEqual([
-      { codec_name: "vp8", nb_read_frames: "12" },
-    ]);
+    expectVideo("configured.webm", "vp8");
   }, 30_000);
 
   test("uses the configured video path and lets the CLI override the codec", () => {
@@ -116,8 +114,6 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
     const files = readdirSync(clips);
     expect(files).toHaveLength(1);
     expect(files[0]).toEndWith(".webm");
-    expect(streams(join(clips, files[0]))).toEqual([
-      { codec_name: "vp9", nb_read_frames: "12" },
-    ]);
+    expectVideo(join(clips, files[0]), "vp9");
   }, 30_000);
 });
