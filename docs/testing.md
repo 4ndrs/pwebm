@@ -1,0 +1,50 @@
+# Testing pwebm
+
+On Linux or macOS, install Bun and put `ffmpeg` and `ffprobe` on PATH.
+The FFmpeg build needs the test source filter, FFV1, libvpx and libvpx-vp9.
+CI uses Bun 1.5.0. Run these commands from the repository root.
+
+```sh
+bun install --frozen-lockfile --ignore-scripts
+bun run tsc --noEmit
+bun test
+```
+
+For a focused run, use `bun test tests/cli.test.ts -t "socket"`.
+The [CLI tests](../tests/cli.test.ts) start a fresh process for each invocation.
+They use a short private directory for HOME, TMPDIR and the working directory.
+That keeps configuration, logs, sockets, pass files and output separate from
+a running copy of pwebm. The suite skips Windows because TMPDIR cannot
+isolate the shared named pipe there.
+
+## What to check
+
+- Invalid CLI arguments, malformed TOML and invalid config values should fail
+  with diagnostics that identify the problem. Avoid pinning a dependency's
+  full error text.
+- A one-second generated clip should produce 12 frames of VP9 by default.
+  FFprobe checks the output codec and frame count. A configured VP8 encoder
+  should take effect, and a CLI override should win while keeping the
+  configured output directory.
+- Normal shutdown should leave no socket or error output. On Bun 1.5.0,
+  the socket test reproduces the spurious cleanup error in pwebm 1.0.0.
+
+## Before changing dependencies
+
+Record the current Bun and FFmpeg versions and run the checks above. Change
+one dependency at a time where possible. Review the manifest and lockfile
+diff, then repeat the same checks. Add a failing example for any regression
+before adapting application code. Keep type upgrades separate when practical.
+
+Run `npm pack --dry-run` to inspect the published file list. For packaging
+changes, install a local tarball in a disposable project and check the CLI
+version and a synthetic encode. Consumers can resolve newer versions within
+the dependency ranges than the repository lockfile selects.
+
+## Remaining checks
+
+Record the exact commit, platform and results in the PR. For changes to
+the queue, verify two overlapping requests finish in order and `-status`
+reports progress. Check size-limit retries, subtitle timing, extra stream
+mapping and Windows named pipes when relevant. The current suite leaves
+these behaviors unverified. Use isolated sessions and synthetic inputs.
