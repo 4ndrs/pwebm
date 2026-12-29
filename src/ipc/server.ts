@@ -98,6 +98,11 @@ const stopListener = () => {
 
       unlinkSync(SOCKET_FILE);
     } catch (error) {
+      // The listener may already have removed its socket when it stopped.
+      if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+        return;
+      }
+
       logger.error("Error deleting socket file: " + SOCKET_FILE);
 
       logger.error(
