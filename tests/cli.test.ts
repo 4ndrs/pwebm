@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   readdirSync,
   rmSync,
   writeFileSync,
@@ -75,6 +76,21 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
 
   afterEach(() => {
     rmSync(home, { recursive: true, force: true });
+  });
+
+  test.each(["-v", "--version"])("%s credits the author and contributors", (flag) => {
+    const result = pwebm(flag);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).not.toContain("@");
+    const license = readFileSync(join(import.meta.dir, "..", "LICENSE"), "utf8")
+      .replaceAll("\r\n", "\n");
+    const lines = result.stdout.trim().split("\n");
+    expect(lines[0]).toStartWith("pwebm version ");
+    expect(lines[1]).toMatch(/^Copyright \(c\) \d{4}-\d{4} 4ndrs$/);
+    expect(lines[2]).toMatch(/^Copyright \(c\) \d{4}(-\d{4})? pwebm contributors$/);
+    expect(license).toContain(lines.slice(1, 3).join("\n"));
+    expect(lines).toContain("Licensed under the MIT License");
+    expect(lines).toContain("https://github.com/4ndrs/pwebm");
   });
 
   test("rejects a missing input argument", () => {

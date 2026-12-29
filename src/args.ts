@@ -1,11 +1,9 @@
 import {
-  AUTHOR,
   LICENSE,
   VERSION,
   HOMEPAGE,
   CLI_NAME,
   DESCRIPTION,
-  COPYRIGHT_YEAR,
 } from "./constants";
 
 import { config } from "./config";
@@ -125,8 +123,18 @@ for (let index = 0; index < argv.length; index++) {
   }
 
   if (["-v", "--version"].includes(arg)) {
+    const license = await Bun.file(new URL("../LICENSE", import.meta.url)).text();
+    const notices = license
+      .split(/\r?\n/)
+      .filter((line) => line.startsWith("Copyright (c) "));
+
     console.info(
-      `${CLI_NAME} version ${VERSION}\nCopyright (c) ${COPYRIGHT_YEAR} ${AUTHOR}\nLicensed under the ${LICENSE} License\n${HOMEPAGE}`,
+      [
+        `${CLI_NAME} version ${VERSION}`,
+        ...notices,
+        `Licensed under the ${LICENSE} License`,
+        HOMEPAGE,
+      ].join("\n"),
     );
     process.exit();
   }
