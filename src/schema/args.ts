@@ -1,7 +1,17 @@
+import { sep } from "node:path";
 import { z } from "zod";
 import { config } from "../config";
 import { expandHome } from "../paths";
 import { ConfigSchema } from "./config";
+
+function expandSubtitleHome(file: string) {
+  for (const prefix of ["~", "$HOME"]) {
+    if (file === prefix || file.startsWith(prefix + "/") || file.startsWith(prefix + sep)) {
+      return expandHome(file);
+    }
+  }
+  return file;
+}
 
 export const ArgsSchema = ConfigSchema.merge(
   z.object({
@@ -26,7 +36,9 @@ export const ArgsSchema = ConfigSchema.merge(
     // the next ones come from the config schema
     // we are just replacing the defaults with the values loaded from the config file
     crf: ConfigSchema.shape.crf.default(config.crf),
-    subs: ConfigSchema.shape.subs.default(config.subs),
+    subs: ConfigSchema.shape.subs
+      .or(z.string().min(1).transform(expandSubtitleHome))
+      .default(config.subs),
     encoder: ConfigSchema.shape.encoder.default(config.encoder),
     cpuUsed: ConfigSchema.shape.cpuUsed.default(config.cpuUsed),
     deadline: ConfigSchema.shape.deadline.default(config.deadline),
