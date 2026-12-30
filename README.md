@@ -55,8 +55,6 @@ Both `-subs` and `--subs-file` require FFmpeg with the `subtitles` filter (libas
 
 With multiple inputs, use output seeking for subtitles. pwebm only compensates for input seeking with a single input. Custom filters that change timestamps, such as `setpts`, can shift cues because `-vf` runs before subtitle rendering.
 
-Some FFmpeg 7.1 builds omit frame durations after timestamp filtering. With input seeking and subtitles, the WebM duration can then read one frame short even when all frames and their timestamps match. Use output seeking if you need exact duration metadata on those builds.
-
 Relative subtitle paths start in the directory where you submitted the request, even when queued. If the file is unreadable, that request fails and the queue continues.
 
 ### WebM size limits

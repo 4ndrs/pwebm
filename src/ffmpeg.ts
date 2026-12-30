@@ -206,12 +206,16 @@ const encodeRequest = async (args: ArgsSchema) => {
     let subtitles = `subtitles=filename=${escapeSubtitleFilename(file)}`;
     const start = args.inputs.length === 1 && args.inputs[0].startTime;
     if (start) {
-      // Input seeking rebases frames before filtering. Restore source time only
-      // for libass, then undo the same whole-tick offset before output seeking.
       const seconds = getSeconds(start);
-      if (Number.isFinite(seconds)) {
-        const offset = `round(${seconds}/TB)`;
-        subtitles = `setpts=PTS+${offset},${subtitles},setpts=PTS-${offset}`;
+      if (Number.isFinite(seconds) && seconds > 0) {
+        // FFmpeg seeks in microseconds. Convert to filter ticks before shifting
+        // to source time so half-tick seeks round the same way as the input.
+        const offset = `round(${Math.round(seconds * 1_000_000)}/(1000000*TB))`;
+        // setpts drops frame durations on FFmpeg 7.1. Keep the original frames
+        // as the timing reference and take all pixels from the rendered branch.
+        subtitles = "split[base][render];[render]" +
+          `setpts=PTS+${offset},${subtitles},setpts=PTS-${offset}[burned];` +
+          "[base][burned]blend=all_opacity=0";
       }
     }
     if (args.vf) vf[1] += "," + subtitles;

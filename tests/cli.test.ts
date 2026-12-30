@@ -279,7 +279,7 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
     );
     expect(input.status, input.stderr).toBe(0);
 
-    function encode(file: string, args: string[], seconds = 3) {
+    function encode(file: string, args: readonly string[]) {
       const result = pwebm(...args, file);
       expect(result.status, result.stderr).toBe(0);
       const probe = run(
@@ -288,37 +288,38 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
       );
       expect(probe.status, probe.stderr).toBe(0);
       const { frames, format } = JSON.parse(probe.stdout);
-      expect(frames).toHaveLength(seconds * 12);
-      for (let i = 0; i < frames.length; i++) {
-        expect(Number(frames[i].pts_time)).toBeCloseTo(i / 12, 3);
-      }
-      // FFmpeg 7.1 can omit frame durations after setpts and report the last
-      // timestamp as the container duration. Check the full presentation span.
-      const last = frames.at(-1);
-      const duration = Number(format.duration);
-      const missingTail = !last.duration_time && duration === Number(last.pts_time);
-      expect(missingTail ? duration + 1 / 12 : duration).toBeCloseTo(seconds, 3);
-
       const pixels = 320 * 180;
       const decoded = spawnSync("ffmpeg", [
-        "-v", "error", "-i", file, "-pix_fmt", "gray", "-f", "rawvideo", "-",
+        "-v", "error", "-i", file, "-fps_mode", "passthrough", "-pix_fmt", "gray", "-f", "rawvideo", "-",
       ], { ...sandbox(), maxBuffer: 5_000_000, timeout: 15_000 });
       expect(decoded.status, decoded.stderr.toString()).toBe(0);
-      expect(decoded.stdout.length).toBe(seconds * 12 * pixels);
-      return Array.from({ length: seconds * 12 }, (_, frame) =>
+      expect(decoded.stdout.length).toBe(frames.length * pixels);
+      const visible = Array.from({ length: frames.length }, (_, frame) =>
         decoded.stdout.subarray(frame * pixels, (frame + 1) * pixels).some(value => value > 100)
       );
+      return { frames, format, visible };
     }
 
     const cut = ["-ss", "00:00:02.500", "-to", "5.5", "-i", "input.mkv"];
     const plain = encode("plain.webm", [...cut, "-subs", "--no-subs"]);
-    expect(plain).toEqual(Array(36).fill(false));
+    expect(plain.visible).toEqual(Array(36).fill(false));
+    expect(Number(plain.format.duration)).toBeCloseTo(3, 3);
+    // A cut between frames must preserve the plain encode’s timing, even on FFmpeg 7.1.
+    const fractional = ["-ss", "2.268", "-i", "input.mkv", "-ss", "0.5", "-to", "3.5"];
+    // The input time base is 1 ms. Rounding down here extends ACTIVE by one frame.
+    const halfTick = ["-ss", "2.0035", "-i", "input.mkv", "-to", "3"];
+    const reference = encode("fractional.webm", [...fractional, "--no-subs"]);
+    const halfReference = encode("half.webm", [...halfTick, "--no-subs"]);
 
     for (const [name, subs, end] of [
       ["embedded", ["-subs"], 54],
       ["external", ["--subs-file", "external.srt"], 60],
     ] as const) {
-      const full = encode(`${name}.webm`, ["-i", "input.mkv", ...subs], 6);
+      const offGrid = encode(`${name}-fractional.webm`, [...fractional, ...subs]);
+      expect(offGrid.frames).toEqual(reference.frames);
+      expect(offGrid.format).toEqual(reference.format);
+
+      const full = encode(`${name}.webm`, ["-i", "input.mkv", ...subs]).visible;
       // Source frames at 12 fps, with the cut at frame 30 (2.5 seconds).
       expect(full).toEqual(Array.from({ length: 72 }, (_, i) =>
         (i >= 9 && i < 15) || (i >= 24 && i < 36) || (i >= 48 && i < end)
@@ -326,9 +327,18 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
       const expected = full.slice(30, 66);
       const output = ["-i", "input.mkv", "-ss", "2.5", "-to", "5.5"];
       const both = ["-ss", "1", "-i", "input.mkv", "-ss", "1.5", "-to", "4.5"];
-      expect(encode(`${name}-input.webm`, [...cut, ...subs])).toEqual(expected);
-      expect(encode(`${name}-output.webm`, [...output, ...subs])).toEqual(expected);
-      expect(encode(`${name}-both.webm`, [...both, ...subs])).toEqual(expected);
+      expect(encode(`${name}-input.webm`, [...cut, ...subs])).toEqual({ ...plain, visible: expected });
+      expect(encode(`${name}-output.webm`, [...output, ...subs])).toEqual({ ...plain, visible: expected });
+      expect(encode(`${name}-both.webm`, [...both, ...subs])).toEqual({ ...plain, visible: expected });
+
+      const half = encode(`${name}-half.webm`, [...halfTick, ...subs]);
+      expect(half.frames).toEqual(halfReference.frames);
+      expect(half.format).toEqual(halfReference.format);
+      const outputHalf = encode(`${name}-half-output.webm`, [
+        "-i", "input.mkv", "-ss", "2.0035", "-to", "5.0035", ...subs,
+      ]);
+      expect(half.visible).toEqual(outputHalf.visible);
+      expect(half.visible).toEqual(full.slice(25, 25 + half.frames.length));
     }
   }, 30_000);
 

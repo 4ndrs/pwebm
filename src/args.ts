@@ -67,7 +67,8 @@ Options:
                              the number the faster the encoding will be with a quality trade-off (default is ${config.cpuUsed})
   -subs                      Burn subtitles from the first input into WebM
   --subs-file <path>         Burn an external subtitle file into WebM (requires libass)
-                             Seek after the inputs to keep subtitles in sync
+                             Use source timestamps. With one input, seek before or after -i
+                             With multiple inputs, seek after the inputs. Timestamp filters can shift cues
   --no-subs                  Disable subtitle burning for this request, even with subs = true
                              The last of -subs, --subs-file and --no-subs wins
   -sl, --size-limit <limit>  The size limit of the output file in MiB, use 0 for no limit (default is ${config.sizeLimit})
