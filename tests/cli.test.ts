@@ -797,9 +797,9 @@ exec "$REAL_FFMPEG" "$@"
     expectOpusOutput(0.045);
   }, 30_000);
 
-  // The fixture has 32,320 bytes of Opus payload. Even 80 more bytes
-  // cannot hold the WebM block headers for its 101 audio packets.
-  for (const limit of ["0.02", String(32_400 / 1024 ** 2)]) {
+  // Each 320-byte Opus packet needs at least seven bytes of WebM framing,
+  // including a two-byte EBML size. The 101 blocks alone need 33,027 bytes.
+  for (const limit of ["0.02", String(32_400 / 1024 ** 2), String(33_000 / 1024 ** 2)]) {
     test(`insufficient space for muxed audio preserves the previous WebM at ${limit} MiB`, () => {
       createAudioInput();
       const destination = join(home, "audio.webm");
