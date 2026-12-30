@@ -67,6 +67,14 @@ Relative subtitle paths start in the directory where you submitted the request, 
 
 The `--size-limit` option sets the maximum WebM size in MiB. Use `0` to disable the limit. If the first encode is too large and the duration is known, pwebm retries with a target bitrate and logs each retry.
 
+The initial encode honors video bitrate options in `--extra-params`. On a capped retry, pwebm puts its calculated `-b:v` last on both passes, so it takes precedence over options such as `-b:v:0`. Audio options and stream selection stay unchanged.
+
+The first retry reserves space for the audio packets FFprobe finds in the oversized WebM. This accounts for the tracks FFmpeg actually wrote, including copied tracks, variable-rate audio and audio from unlabeled filter outputs. For example, 4 MiB over 60 seconds allows about 559 kbit/s total. Audio averaging 128 kbit/s leaves about 431 kbit/s for video before container overhead. Silent clips keep the full video budget.
+
+If FFmpeg stops early or the probe reaches its packet cap, pwebm reserves only the audio bytes it observed. After an early stop, pwebm checks the next oversized attempt for additional audio and lowers the video target if needed. If a probe fails, retries continue without a new audio estimate. These estimates can require more retries. Each retry keeps your audio settings and checks the whole output against the limit.
+
+If the observed audio packets and their minimum WebM block headers leave no usable video bitrate, pwebm stops and suggests lowering the audio bitrate or raising the limit.
+
 When the duration is unknown, pwebm reports the active pass without a progress percentage. If the first encode exceeds the limit, the request fails because pwebm cannot calculate a retry bitrate. Set an output stop time after the inputs (for example, `pwebm -i input.mkv -to 10 clip.webm`) to give pwebm a duration for retries.
 
 Warnings show how far the output exceeds the limit as a percentage. At 1,000% over the limit or more, pwebm shows the observed size and the limit in readable units, such as `Output reached 12.7 KiB, exceeding a limit of 524.3 B (CRF 24)`.

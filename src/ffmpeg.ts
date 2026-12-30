@@ -3,7 +3,7 @@ import { stageWebmOutput } from "./webm-output";
 import { queue } from "./queue";
 import { status } from "./status";
 import { logger } from "./logger";
-import { decideWebmRetry } from "./webm-retry";
+import { decideWebmRetry, probeWebmAudio } from "./webm-retry";
 import { CLI_NAME } from "./constants";
 import { accessSync, constants, statSync, unlinkSync } from "fs";
 import { ArgsSchema } from "./schema/args";
@@ -285,6 +285,8 @@ const encodeRequest = async (args: ArgsSchema) => {
   const limitInBytes = args.sizeLimit * 1024 ** 2;
   let bitrate = 0;
   let triesCount = 1;
+  // Unlabeled complex filter outputs can include audio even with -an.
+  let measureAudio = extraParams.length > 0;
 
   while (true) {
     queue.showProgress("Processing the first pass", triesCount);
@@ -306,7 +308,9 @@ const encodeRequest = async (args: ArgsSchema) => {
     logger.info("Executing: " + secondPassCmd.join(" "));
 
     let previousProgressPercentage = 0;
+    let progressEnded = false;
     const onProgress = (progress: ProgressSchema) => {
+      progressEnded = progress.progress === "end";
       if (duration === undefined) return;
       const newProgressPercentage = Math.trunc(
         (progress.outTime * 100) / duration,
@@ -332,12 +336,19 @@ const encodeRequest = async (args: ArgsSchema) => {
 
     // Progress reports can be incomplete or redirected by --extra-params.
     const outputBytes = oversizedBytes || (output && limitInBytes > 0 ? output.size : 0);
+    const audio = measureAudio && output && duration !== undefined && outputBytes > limitInBytes
+      ? probeWebmAudio(output.file)
+      : undefined;
+    // A killed pass may have muxed only part of the audio. The next oversized
+    // file can give a tighter bound without projecting VBR or short tracks.
+    measureAudio = measureAudio && oversizedBytes > 0 && !progressEnded;
     const decision = decideWebmRetry({
       attempt: triesCount,
       bitrate,
       duration,
       limitInBytes,
       outputBytes,
+      audio,
     });
     if (decision.action === "accept") {
       break;
@@ -369,7 +380,9 @@ const encodeRequest = async (args: ArgsSchema) => {
         `Could not meet the ${args.sizeLimit} MiB size limit after ${triesCount} ${triesCount === 1 ? "attempt" : "attempts"}. ` +
           (duration === undefined
             ? "Cannot calculate a retry bitrate without a known duration. Set -to after the inputs, increase the limit or use --size-limit 0 to disable it."
-            : "Increase the limit or use --size-limit 0 to disable it."),
+            : decision.audioTooLarge
+              ? "Output audio leaves no usable video bitrate. Lower the audio bitrate, increase the limit or use --size-limit 0 to disable it."
+              : "Increase the limit or use --size-limit 0 to disable it."),
       );
     }
 
@@ -377,6 +390,10 @@ const encodeRequest = async (args: ArgsSchema) => {
     for (const pass of [firstPassCmd, secondPassCmd]) {
       if (triesCount === 1) {
         pass[pass.lastIndexOf("-crf") + 1] = "10";
+        // Move our bitrate after all user options, just before the output
+        // and -y. A later stream specifier such as -b:v:0 would win otherwise.
+        const target = pass.splice(cmd.lastIndexOf("-b:v"), 2);
+        pass.splice(-2, 0, ...target);
       }
       pass[pass.lastIndexOf("-b:v") + 1] = bitrate.toString();
     }

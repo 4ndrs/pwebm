@@ -2,7 +2,8 @@
 
 On Linux or macOS, install Bun and put `ffmpeg` and `ffprobe` on PATH.
 The status test uses the Unix `mkfifo` utility.
-The FFmpeg build needs the test source filter, FFV1, MJPEG, libvpx and libvpx-vp9.
+The FFmpeg build needs the test source filter, FFV1, MJPEG, libvpx,
+libvpx-vp9, the sine filter, PCM s16le and libopus.
 The subtitle timing tests run when the subtitles filter (libass) is available.
 They also use the MPEG-4 video and mov_text encoders for MP4 fixtures.
 CI uses Bun 1.5.0. Run these commands from the repository root.
@@ -80,6 +81,21 @@ It does not cover Windows shell shims, cancellation or the full Unix suite.
   up the socket and pass log. A zero limit should bypass retries. Check that
   ordinary retries report a percentage and extreme overages show both sizes.
   A limit below one byte should read `less than 1 byte` in the warning.
+- With two seconds of 160×90 video and 128 kbit/s CBR Opus, a 0.05 MiB
+  limit should succeed in at most five attempts. The original policy exhausted
+  ten on this fixture. Check decoded frames and final bytes for implicit and
+  overridden rates, VBR silence and two mapped copies of an Opus track.
+  Disabled and unmapped audio should keep the silent retry target. Verify
+  that an unlabeled audio filter can still produce Opus with `-an` and that
+  `-b:v:0 0` cannot override the calculated retry target.
+- Limits of 0.02 MiB, 32,400 bytes and 33,000 bytes should fail before
+  retrying and preserve the previous output. Each of the 101 Opus packets
+  contains 320 bytes and needs at least seven bytes of WebM framing,
+  including a two-byte EBML size field. The audio blocks alone need
+  33,027 bytes.
+- A private FFmpeg wrapper reports an early stop with only
+  1.2 seconds of audio. The next oversized encode includes the full track,
+  and the following retry should account for those additional bytes.
 - Failed or cancelled local WebM requests should leave the destination
   unchanged and remove temporary output. Verify that a successful retry
   replaces the previous file and that an input cannot replace itself.
