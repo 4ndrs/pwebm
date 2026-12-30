@@ -283,7 +283,10 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
     const visible = Array.from({ length: frames.length }, (_, frame) =>
       decoded.stdout.subarray(frame * pixels, (frame + 1) * pixels).some(value => value > 100)
     );
-    return { frames, format, visible };
+    const markers = Array.from({ length: frames.length }, (_, frame) =>
+      decoded.stdout[frame * pixels] > 100
+    );
+    return { frames, format, visible, markers };
   }
 
   subtitleTest("burns source-timed cues across seeks", () => {
@@ -344,8 +347,42 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
     }
   }, 30_000);
 
+  for (const [name, trim] of [
+    ["stop", ["-to", "3.0001"]],
+    ["start", ["-ss", "0.5001", "-to", "3.5001"]],
+  ] as const) {
+    subtitleTest(`burning subtitles preserves a sub-tick output ${name}`, () => {
+      writeFileSync(join(home, "cues.srt"), "1\n00:00:03,000 --> 00:00:04,000\nACTIVE\n");
+      // Mark the first and last source frames of each cut in the top left.
+      const input = run(
+        "ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+        "color=black:size=320x180:rate=12:duration=6", "-i", "cues.srt",
+        "-vf", "drawbox=w=32:h=32:color=white:t=fill:enable='eq(n,24)+eq(n,30)+eq(n,59)+eq(n,65)'",
+        "-c:v", "ffv1", "-c:s", "srt", "input.mkv",
+      );
+      expect(input.status, input.stderr).toBe(0);
+      const cut = ["-ss", "2", "-i", "input.mkv", ...trim];
+      const plain = encodeSubtitleClip("plain.webm", [...cut, "--no-subs"]);
+      expect(plain.frames).toHaveLength(36);
+      expect(plain.markers[0]).toBe(true);
+      expect(plain.markers.at(-1)).toBe(true);
+      for (const [source, subs] of [
+        ["embedded", ["-subs"]],
+        ["external", ["--subs-file", "cues.srt"]],
+      ] as const) {
+        const clip = encodeSubtitleClip(`${source}.webm`, [...cut, ...subs]);
+        expect(clip.frames).toHaveLength(plain.frames.length);
+        expect(clip.frames).toEqual(plain.frames);
+        expect(clip.format).toEqual(plain.format);
+        expect(clip.markers).toEqual(plain.markers);
+        expect(clip.visible[15]).toBe(true);
+      }
+    }, 30_000);
+  }
+
   for (const [file, scale, start, stop, boundary] of [
     ["fine.mp4", 10_000_000, "2.5", "5.5", "000"],
+    ["framesync.mp4", 500_000, "2.5", "5.5", "000"],
     ["half.mp4", 90_000, "2.00005", "5.00005", "000"],
     ["truncated.mkv", 0, "2.0034999", "5.0034999", "001"],
   ] as const) {
