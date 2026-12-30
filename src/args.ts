@@ -27,6 +27,7 @@ const RECOGNIZED_ARGS = [
   "-crf",
   "-cpu-used",
   "-subs",
+  "--subs-file",
   "--no-subs",
   "-sl",
   "--size-limit",
@@ -64,11 +65,11 @@ Options:
   -crf <value>               The crf to use (default is ${config.crf})
   -cpu-used {0,1,2,3,4,5}    The cpu-used for libvpx-vp9; a number between 0 and 5 inclusive, the higher
                              the number the faster the encoding will be with a quality trade-off (default is ${config.cpuUsed})
-  -subs                      Burn the subtitles onto the output file; this flag will automatically use
-                             the subtitles found in the first input file, to use a different file use
-                             the -vf flag with the subtitles filter directly
+  -subs                      Burn subtitles from the first input into WebM
+  --subs-file <path>         Burn an external subtitle file into WebM (requires libass)
+                             Seek after the inputs to keep subtitles in sync
   --no-subs                  Disable subtitle burning for this request, even with subs = true
-                             The last of -subs and --no-subs wins
+                             The last of -subs, --subs-file and --no-subs wins
   -sl, --size-limit <limit>  The size limit of the output file in MiB, use 0 for no limit (default is ${config.sizeLimit})
                              WebM encoding stops after at most ${MAX_WEBM_ATTEMPTS} attempts, including the initial encode
   --video-path <path>        The video path where the video files are stored (default is ${config.videoPath})
@@ -264,6 +265,18 @@ for (let index = 0; index < argv.length; index++) {
 
     skipNext();
 
+    continue;
+  }
+
+  if (arg === "--subs-file") {
+    const file = argv[index + 1];
+    if (!file || file.startsWith("-")) {
+      logMissingArg(arg);
+      process.exit(1);
+    }
+
+    rawArgs.subs = file;
+    skipNext();
     continue;
   }
 

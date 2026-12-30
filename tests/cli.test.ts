@@ -88,6 +88,18 @@ function expectVideo(file: string, codec: string, frames = 12) {
   ]);
 }
 
+function hasSubtitlesFilter() {
+  if (process.platform === "win32") return false;
+  home = mkdtempSync("/tmp/pwebm-test-");
+  try {
+    const filters = run("ffmpeg", "-hide_banner", "-filters");
+    if (filters.status !== 0) throw new Error(filters.stderr);
+    return /\bsubtitles\s+V->V/.test(filters.stdout);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+
 // Windows uses a shared named pipe that TMPDIR cannot isolate.
 describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
   beforeEach(() => {
@@ -250,6 +262,54 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
     });
   }, 30_000);
 
+  test.skipIf(!hasSubtitlesFilter())("queued --subs-file keeps cues aligned with output seeking", async () => {
+    const input = run(
+      "ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+      "color=black:size=320x180:rate=12:duration=4", "-c:v", "ffv1", "input.mkv",
+    );
+    expect(input.status, input.stderr).toBe(0);
+    const name = "it's a,b:[c];d\\e.srt";
+    mkdirSync(join(home, "subs", "nested"), { recursive: true });
+    symlinkSync("subs/nested", join(home, "link"));
+    writeFileSync(join(home, "subs", name), "1\n00:00:02,000 --> 00:00:03,000\nVISIBLE TEXT\n");
+
+    const fifo = run("mkfifo", "subs/input.fifo");
+    expect(fifo.status, fifo.stderr).toBe(0);
+    const main = Bun.spawn(
+      [process.execPath, cli, "-i", "input.fifo", "-to", "1", "-c:v", "ffv1", "first.mkv"],
+      { ...sandbox(), cwd: join(home, "subs"), stdout: "ignore", stderr: "pipe" },
+    );
+    const errors = new Response(main.stderr).text();
+    await withQueue(main, async () => {
+      const queued = pwebm(
+        "-i", "input.mkv", "-ss", "1", "-to", "4", "-vf", "scale=320:180",
+        "--no-subs", "--subs-file", "link/../" + name, "clip.webm",
+      );
+      expect(queued.status, queued.stderr).toBe(0);
+      const feed = run("sh", "-c", "cat input.mkv > subs/input.fifo");
+      expect(feed.status, feed.stderr).toBe(0);
+      expect(await main.exited, await errors).toBe(0);
+    });
+
+    // The source cue at 2–3 seconds must appear at 1–2 seconds in the clip.
+    const decoded = spawnSync("ffmpeg", [
+      "-v", "error", "-i", "clip.webm", "-pix_fmt", "gray", "-f", "rawvideo", "-",
+    ], { ...sandbox(), maxBuffer: 3_000_000, timeout: 15_000 });
+    expect(decoded.status, decoded.stderr.toString()).toBe(0);
+    const pixels = 320 * 180;
+    expect(decoded.stdout.length).toBe(36 * pixels);
+    for (const frame of [6, 18, 30]) {
+      const data = decoded.stdout.subarray(frame * pixels, (frame + 1) * pixels);
+      expect(data.some((value) => value > 100)).toBe(frame === 18);
+    }
+  }, 30_000);
+
+  test("--subs-file requires a path before the next flag", () => {
+    const result = pwebm("-i", "input.mkv", "--subs-file", "--no-subs");
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("The --subs-file flag requires an argument");
+  });
+
   test("--no-subs overrides configured subtitles for one request", () => {
     configure("subs = true");
     createInput();
@@ -274,9 +334,10 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
     const errors = new Response(main.stderr).text();
     await withQueue(main, async () => {
       for (const args of [
-        ["-subs", "--no-subs", "plain.webm"],
+        ["--subs-file", "missing.srt", "missing.webm"],
+        ["-subs", "--subs-file", "missing.srt", "--no-subs", "plain.webm"],
         ["configured.webm"],
-        ["--no-subs", "-subs", "enabled.webm"],
+        ["--no-subs", "--subs-file", "ignored.srt", "-subs", "enabled.webm"],
       ]) {
         const queued = pwebm("-i", "input.mkv", ...args);
         expect(queued.status, queued.stderr).toBe(0);
@@ -288,8 +349,12 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
       expectVideo("first.mkv", "ffv1");
       expectVideo("plain.webm", "vp9");
       const stderr = await errors;
-      expect(stderr).toContain("Encoding 3 of 4");
-      expect(stderr).toContain("Encoding 4 of 4");
+      expect(stderr).toContain("Encoding 2 of 5");
+      expect(stderr).toContain("missing.srt");
+      expect(stderr).not.toContain("ignored.srt");
+      expect(existsSync(join(home, "missing.webm"))).toBe(false);
+      expect(stderr).toContain("Encoding 4 of 5");
+      expect(stderr).toContain("Encoding 5 of 5");
       expect(stderr).toMatch(/subtitl/i);
       expect(existsSync(join(home, "configured.webm"))).toBe(false);
       expect(existsSync(join(home, "enabled.webm"))).toBe(false);
