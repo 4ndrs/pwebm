@@ -40,6 +40,8 @@ const printUsage = () => {
 
 ${DESCRIPTION}
 
+The queue continues after a failed encode. The main instance exits with code 1 if any request failed.
+
 Positional arguments:
   [outfile]                 The output file. Relative paths use the submitting directory, even when queued.
                             If not specified, a generated unix timestamp as filename will be used

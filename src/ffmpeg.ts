@@ -2,7 +2,6 @@ import { queue } from "./queue";
 import { status } from "./status";
 import { logger } from "./logger";
 import { CLI_NAME, MAX_WEBM_ATTEMPTS } from "./constants";
-import { cleanExit } from "./utils";
 import { statSync, unlinkSync } from "fs";
 import { ArgsSchema } from "./schema/args";
 import { FFProbeSchema } from "./schema/ffprobe";
@@ -14,15 +13,23 @@ import path from "path";
 
 type Subprocess = _Subprocess<"ignore", "pipe", "pipe">;
 
-let stderr: string;
+export class EncodingError extends Error {}
+
 let forceKilled = false;
 let passLogFile: string | undefined;
 let ffmpegProcess: Subprocess | undefined;
 
 const encode = async (args: ArgsSchema) => {
+  try {
+    await encodeRequest(args);
+  } finally {
+    ffmpegProcess = undefined;
+    removePassLogFile();
+  }
+};
+
+const encodeRequest = async (args: ArgsSchema) => {
   const duration = await deduceDuration(args);
-  const startPass = (cmd: string[]) =>
-    Bun.spawn({ cmd, cwd: args.cwd, stderr: "pipe" });
 
   const inputs = args.inputs.flatMap((input) => {
     const result = [];
@@ -118,15 +125,8 @@ const encode = async (args: ArgsSchema) => {
 
     logger.info("Executing: " + cmd.join(" "));
 
-    stderr = "";
-
-    const singlePassProcess = startPass(cmd);
-
-    ffmpegProcess = singlePassProcess;
-
     let previousProgressPercentage = 0;
-
-    processStdout(singlePassProcess, (progress) => {
+    await runPass("single", cmd, args.cwd, (progress) => {
       const newProgressPercentage = Math.trunc(
         (progress.outTime * 100) / duration,
       );
@@ -149,23 +149,7 @@ const encode = async (args: ArgsSchema) => {
 
         previousProgressPercentage = newProgressPercentage;
       }
-      // need duration
     });
-
-    processStderr(singlePassProcess);
-
-    await singlePassProcess.exited;
-
-    if (ffmpegProcess.exitCode !== 0 && !forceKilled) {
-      logger.error("\n" + stderr);
-
-      logger.error(
-        "Error processing the single pass, ffmpeg exited with code: " +
-          ffmpegProcess.exitCode,
-      );
-
-      await cleanExit(1);
-    }
 
     if (forceKilled) {
       return;
@@ -293,28 +277,7 @@ const encode = async (args: ArgsSchema) => {
 
     logger.info("Executing: " + firstPassCmd.join(" "));
 
-    stderr = "";
-
-    const firstPassProcess = startPass(firstPassCmd);
-
-    ffmpegProcess = firstPassProcess;
-
-    processStderr(firstPassProcess);
-
-    await firstPassProcess.exited;
-
-    if (firstPassProcess.exitCode !== 0 && !forceKilled) {
-      logger.error("\n" + stderr);
-
-      logger.error(
-        "Error processing the single pass, ffmpeg exited with code: " +
-          ffmpegProcess.exitCode,
-      );
-
-      removePassLogFile();
-
-      await cleanExit(1);
-    }
+    await runPass("first", firstPassCmd, args.cwd);
 
     if (forceKilled) {
       return;
@@ -336,16 +299,8 @@ const encode = async (args: ArgsSchema) => {
 
     logger.info("Executing: " + secondPassCmd.join(" "));
 
-    stderr = "";
-
-    const secondPassProcess = startPass(secondPassCmd);
-
-    ffmpegProcess = secondPassProcess;
-
     let previousProgressPercentage = 0;
-
-    let oversizedBytes = 0;
-    const progressDone = processStdout(secondPassProcess, (progress) => {
+    const onProgress = (progress: ProgressSchema) => {
       const newProgressPercentage = Math.trunc(
         (progress.outTime * 100) / duration,
       );
@@ -368,29 +323,18 @@ const encode = async (args: ArgsSchema) => {
 
         previousProgressPercentage = newProgressPercentage;
       }
+    };
 
-      if (
-        limitInBytes !== 0 &&
-        !oversizedBytes &&
-        progress.totalSize > limitInBytes
-      ) {
-        oversizedBytes = progress.totalSize;
-        secondPassProcess.kill("SIGKILL");
-      }
-    });
-
-    await Promise.all([
-      secondPassProcess.exited,
-      progressDone,
-      processStderr(secondPassProcess),
-    ]);
+    let oversizedBytes = await runPass(
+      "second", secondPassCmd, args.cwd, onProgress, limitInBytes,
+    );
 
     if (forceKilled) {
       return;
     }
 
     // Progress reports can be incomplete or redirected by --extra-params.
-    if (!oversizedBytes && limitInBytes > 0 && secondPassProcess.exitCode === 0) {
+    if (!oversizedBytes && limitInBytes > 0) {
       const output = statSync(path.resolve(args.cwd, outFile), {
         throwIfNoEntry: false,
       });
@@ -431,13 +375,10 @@ const encode = async (args: ArgsSchema) => {
       nextBitrate <= 0 ||
       nextBitrate === bitrate
     ) {
-      logger.error(
+      throw new EncodingError(
         `Could not meet the ${args.sizeLimit} MiB size limit after ${triesCount} ${triesCount === 1 ? "attempt" : "attempts"}. ` +
           "The output may be incomplete. Increase the limit or use --size-limit 0 to disable it.",
       );
-      ffmpegProcess = undefined;
-      removePassLogFile();
-      return cleanExit(1);
     }
 
     bitrate = nextBitrate;
@@ -464,17 +405,6 @@ const encode = async (args: ArgsSchema) => {
     triesCount++;
   }
 
-  if (ffmpegProcess.exitCode !== 0) {
-    logger.error("\n" + stderr);
-
-    logger.error(
-      "Error processing the second pass, ffmpeg exited with code: " +
-        ffmpegProcess.exitCode,
-    );
-
-    await cleanExit(1);
-  }
-
   const queueIsDone = queue.getProcessedCount() === queue.getTotalCount();
 
   logger.info(queue.getStatus() + ": {GREEN}100%{/GREEN}", {
@@ -491,14 +421,43 @@ const encode = async (args: ArgsSchema) => {
   if (queueIsDone) {
     logger.info("All encodings done");
   }
-
-  removePassLogFile();
 };
 
-const processStderr = async (process: Subprocess) => {
-  for await (const chunk of process.stderr) {
-    stderr += new TextDecoder().decode(chunk);
+const runPass = async (
+  pass: "single" | "first" | "second",
+  cmd: string[],
+  cwd: string,
+  onProgress?: (progress: ProgressSchema) => void,
+  limitInBytes = 0,
+) => {
+  let child: Subprocess;
+  try {
+    child = Bun.spawn({ cmd, cwd, stderr: "pipe" });
+  } catch (error) {
+    throw new EncodingError(`Could not start FFmpeg for the ${pass} pass: ${error}`);
   }
+  ffmpegProcess = child;
+
+  // Drain both streams before starting another pass or reporting a failure.
+  let oversizedBytes = 0;
+  const [code, stderr] = await Promise.all([
+    child.exited,
+    new Response(child.stderr).text(),
+    processStdout(child, (progress) => {
+      onProgress?.(progress);
+      if (limitInBytes !== 0 && !oversizedBytes && progress.totalSize > limitInBytes) {
+        oversizedBytes = progress.totalSize;
+        child.kill("SIGKILL");
+      }
+    }),
+  ]);
+
+  if (code !== 0 && !forceKilled && !oversizedBytes) {
+    throw new EncodingError(
+      `FFmpeg failed during the ${pass} pass (exit code ${code}).\n${stderr.trimEnd()}`,
+    );
+  }
+  return oversizedBytes;
 };
 
 const processStdout = async (
@@ -562,15 +521,18 @@ const removePassLogFile = () => {
     return;
   }
 
-  let file = passLogFile + "-0.log";
+  const file = passLogFile + "-0.log";
+  passLogFile = undefined;
 
   try {
     logger.info("Deleting the pass log file: " + file);
 
     unlinkSync(file);
-
-    passLogFile = undefined;
   } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+      return;
+    }
+
     logger.error("Couldn't delete pass log file: " + file);
 
     if (error instanceof Error) {
@@ -625,10 +587,7 @@ const deduceDuration = async (args: ArgsSchema) => {
   const { data: metadata, error } = getInputMetadata(args);
 
   if (error) {
-    logger.error("Error reading the input metadata");
-    logger.error(error.message);
-
-    return await cleanExit(1);
+    throw new EncodingError("Error reading the input metadata: " + error.message);
   }
 
   // the following is a very simplistic approach to deduce the duration

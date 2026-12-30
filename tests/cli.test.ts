@@ -203,6 +203,43 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
     });
   }, 30_000);
 
+  test("failed requests do not discard later encodes or hide the failure", async () => {
+    createInput();
+    const fifo = run("mkfifo", "input.fifo");
+    expect(fifo.status, fifo.stderr).toBe(0);
+    const main = Bun.spawn(
+      [process.execPath, cli, "-i", "input.fifo", "-to", "1", "-c:v", "ffv1", "first.mkv"],
+      { ...sandbox(), stdout: "ignore", stderr: "pipe" },
+    );
+    const errors = new Response(main.stderr).text();
+    await withQueue(main, async () => {
+      for (const args of [
+        ["-i", "missing.mkv", "missing.webm"],
+        ["-i", "input.mkv", "-vf", "no_such_filter", "invalid.webm"],
+        ["-i", "input.mkv", "-sl", "0.00000001", "tiny.webm"],
+        ["-i", "input.mkv", "last.webm"],
+      ]) {
+        const queued = pwebm(...args);
+        expect(queued.status, queued.stderr).toBe(0);
+      }
+
+      const feed = run("sh", "-c", "cat input.mkv > input.fifo");
+      expect(feed.status, feed.stderr).toBe(0);
+      expect(await main.exited).toBe(1);
+      expectVideo("first.mkv", "ffv1");
+      expectVideo("last.webm", "vp9");
+      const stderr = await errors;
+      expect(stderr).toContain("Encoding 2 of 5");
+      expect(stderr).toContain("missing.mkv");
+      expect(stderr).toContain("Encoding 3 of 5");
+      expect(stderr).toContain("no_such_filter");
+      expect(stderr).toContain("Encoding 4 of 5");
+      expect(stderr).toContain("Could not meet");
+      expect(existsSync(join(home, "pwebm.sock"))).toBe(false);
+      expect(existsSync(join(home, "pwebm2pass-0.log"))).toBe(false);
+    });
+  }, 30_000);
+
   test("encodes VP9 and shuts down without a socket error", () => {
     createInput();
     const encoded = pwebm("-i", "input.mkv", "output.webm");
