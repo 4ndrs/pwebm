@@ -1,4 +1,5 @@
-import { EncodingError, ffmpeg } from "./ffmpeg";
+import { EncodingError } from "./encoding-error";
+import { ffmpeg } from "./ffmpeg";
 import { logger } from "./logger";
 import { ArgsSchema } from "./schema/args";
 

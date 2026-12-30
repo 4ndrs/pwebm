@@ -82,7 +82,9 @@ The `subs` option will only trigger on webms, burning the subtitles onto the vid
 
 The `--size-limit` option sets the maximum WebM size in MiB. Use `0` to disable the limit. If the first encode is too large, pwebm retries with a target bitrate and logs each retry.
 
-pwebm allows up to 10 attempts per request, including the initial encode. It stops earlier if the next bitrate would be invalid or unchanged. If the WebM still exceeds the limit, the request fails. The output may be oversized or incomplete. Try a higher limit or a shorter clip.
+pwebm allows up to 10 attempts per request, including the initial encode. It stops earlier if the next bitrate would be invalid or unchanged. If the WebM still exceeds the limit, the request fails. Try a higher limit or a shorter clip.
+
+For regular local WebM files, pwebm writes each attempt in a temporary directory next to the destination. It replaces the destination only after a successful encode and size check. A failed or cancelled encode leaves an existing file intact. This requires write access to the directory and space for both files. A forced process kill or power loss can leave a hidden `.pwebm-*` directory. Single-pass encodes, FFmpeg protocol URLs, pipes and devices still use direct output.
 
 The `extra-params` option is a way to pass additional parameters to ffmpeg. This is an escape hatch, and can be used to replace internal defaults. Everything is passed as is, and there is no validation by the script, so make sure you are passing valid parameters.
 

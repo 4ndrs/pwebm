@@ -8,6 +8,7 @@ import {
   readdirSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -165,6 +166,8 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
       const stop = pwebm("-kill");
       expect(stop.status, stop.stderr).toBe(0);
       expect(await main.exited).toBe(0);
+      expect(existsSync(join(home, "output.webm"))).toBe(false);
+      expect(readdirSync(home).filter((file) => file.startsWith(".pwebm-"))).toEqual([]);
     });
   }, 30_000);
 
@@ -257,6 +260,55 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
     expectVideo("output.webm", "vp9");
   }, 30_000);
 
+  test("an oversized attempt preserves an existing destination", () => {
+    createInput();
+    const clips = join(home, "clips");
+    mkdirSync(clips);
+    const destination = join(clips, "saved.webm");
+    writeFileSync(destination, "previous output");
+
+    const failed = pwebm("-i", "input.mkv", "-sl", "0.00000001", "clips/saved.webm");
+    expect(failed.status).toBe(1);
+    expect(readFileSync(destination, "utf8")).toBe("previous output");
+    expect(readdirSync(clips)).toEqual(["saved.webm"]);
+  }, 30_000);
+
+  test("a successful retry replaces the destination and retains its mode", () => {
+    createInput();
+    const destination = join(home, "replace.webm");
+    writeFileSync(destination, "previous output", { mode: 0o600 });
+    const encoded = pwebm("-i", "input.mkv", "-crf", "10", "-sl", "0.01", destination);
+    expect(encoded.status, encoded.stderr).toBe(0);
+    expect(encoded.stderr).toContain("Retrying with bitrate");
+    expect(statSync(destination).mode & 0o777).toBe(0o600);
+    expectVideo(destination, "vp9");
+  }, 30_000);
+
+  test("refuses to publish over an input through a symbolic link", () => {
+    createInput();
+    symlinkSync("input.mkv", join(home, "alias.webm"));
+    const encoded = pwebm("-i", "input.mkv", "alias.webm");
+    expect(encoded.status).toBe(1);
+    expect(encoded.stderr).toContain("overwrite an input");
+    expectVideo("input.mkv", "ffv1");
+    expectVideo("alias.webm", "ffv1");
+  }, 30_000);
+
+  test("resolves directory links before parent components in input and output paths", () => {
+    createInput();
+    mkdirSync(join(home, "media", "nested"), { recursive: true });
+    symlinkSync("media/nested", join(home, "jump"));
+
+    const first = pwebm("-i", "input.mkv", "jump/../source.webm");
+    expect(first.status, first.stderr).toBe(0);
+    expectVideo("media/source.webm", "vp9");
+    expect(existsSync(join(home, "source.webm"))).toBe(false);
+
+    const same = pwebm("-i", "jump/../source.webm", "media/source.webm");
+    expect(same.status).toBe(1);
+    expect(same.stderr).toContain("overwrite an input");
+  }, 30_000);
+
   test("stops retrying an unreachable WebM size limit", () => {
     createInput();
     const encoded = pwebm("-i", "input.mkv", "--size-limit", "0.001", "tiny.webm");
@@ -266,6 +318,7 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
     expect(retries.length).toBeGreaterThan(0);
     expect(retries.length).toBeLessThan(10);
     expect(encoded.stderr).toContain(`after ${retries.length + 1} attempts.`);
+    expect(existsSync(join(home, "tiny.webm"))).toBe(false);
     expect(existsSync(join(home, "pwebm.sock"))).toBe(false);
     expect(existsSync(join(home, "pwebm2pass-0.log"))).toBe(false);
   }, 30_000);

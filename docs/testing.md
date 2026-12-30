@@ -36,6 +36,9 @@ isolate the shared named pipe there.
 - A size-limited WebM should retry and stay within the requested byte budget
   when possible. An unreachable limit must fail within 10 attempts and clean
   up the socket and pass log. A zero limit should bypass retries.
+- Failed or cancelled local WebM requests should leave the destination
+  unchanged and remove temporary output. Verify that a successful retry
+  replaces the previous file and that an input cannot replace itself.
 - While the main instance waits on a FIFO, enqueue two requests from another
   directory. The last request reads the preceding WebM and writes to a relative
   video path. FFprobe verifies all three outputs in their expected directories.
