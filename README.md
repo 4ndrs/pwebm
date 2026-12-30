@@ -1,31 +1,148 @@
 # pwebm
 
-Utility to encode size restricted webm files with ffmpeg.
+Encode size-limited WebM clips with FFmpeg. pwebm queues requests so you can select the next clip while the current one encodes.
 
-The first running instance processes encoding requests in order. Each request uses the working directory where you ran it, including for relative input files, output files and `--video-path`.
+## Installation
 
-When an input probe, FFmpeg pass or size limit fails, the main instance reports the request number and continues with the next request. It exits with code 1 after the queue drains if any request failed. A later invocation exits successfully as soon as the queue accepts its request. Use `-kill` to stop the whole queue.
+Install [Bun](https://bun.sh/) and make sure `ffmpeg` and `ffprobe` are on your `PATH`. The default VP9 encoder requires an FFmpeg build with `libvpx-vp9`.
 
-When not specified, the output file name will be the current unix timestamp (with 13 digits plus 3 random additional ones, e.g.: `1741140729397902.webm`), and saved in `~/Movies/pwebm/` (macOS) or `~/Videos/pwebm/` (all others).
-
-# Installation
-
-This is a CLI that makes use of [Bun](https://bun.sh/) APIs internally, so having bun installed in your system for it to work is a requirement.
-
-The package is available in the official npm registry, so you can install it globally with:
+Install the published package from npm and encode a clip in the current directory.
 
 ```bash
-bun i -g pwebm
+bun install -g pwebm
+pwebm -i input.mkv clip.webm
 ```
 
-Or if you prefer installing the repo directly from GitHub (with the latest commits):
+To install the latest commits directly from GitHub, run `bun install -g git+https://github.com/4ndrs/pwebm.git`. Bun runs the [TypeScript entry point](./pwebm) directly.
+
+## Usage
+
+[Usage Preview](https://github.com/user-attachments/assets/1800f80c-db37-4fd4-9652-3e68aeb645d5)
+
+Put `-ss` and `-to` before `-i` to seek within that input, or after the last input to seek in the output. You can specify multiple inputs and one output file.
+
+If you omit the output file, pwebm generates a name from the Unix timestamp in milliseconds and three random digits, such as `1741140729397902.webm`. The destination directory must already exist. Choose a new output name to keep a previous encode.
+
+| Argument | What it does |
+| --- | --- |
+| `-h`, `--help` | Show help and exit. |
+| `-v`, `--version` | Show the version and exit. |
+| `-kill` | Stop the active encode and discard pending requests. |
+| `-status` | Print the [queue status](#queue-status) as JSON and exit. |
+| `-i` | Specify an input file. |
+| `-ss` | Set the start time. |
+| `-to` | Set the stop time. |
+| `-c:v` | Choose the video encoder. Defaults to `libvpx-vp9`. |
+| `-crf` | Set the constant rate factor. Defaults to `24`. |
+| `-vf` | Pass video filters to FFmpeg. |
+| `-deadline` | Choose `good` (default) or `best` for libvpx. |
+| `-cpu-used` | Set the libvpx speed from `0` (default) to `5`. Higher values favor speed over quality. |
+| `-subs` | Burn subtitles into a WebM. |
+| `-sl`, `--size-limit` | Set the [WebM size limit](#webm-size-limits) in MiB. Defaults to `4`. Use `0` to disable it. |
+| `--video-path` | Set the directory for generated filenames. Defaults to `~/Movies/pwebm/` on macOS and `~/Videos/pwebm/` elsewhere. An explicit output path takes precedence. |
+| `--no-log-file` | Disable [file logging](#logging) for this process. Terminal output stays visible. |
+| `-ep`, `--extra-params` | Pass all remaining arguments directly to FFmpeg. Put this option last. Extra arguments can override defaults. |
+
+### Codecs and subtitles
+
+Use `-c:v libvpx` for VP8 or `-c:v libvpx-vp9` for VP9. Both produce WebM with a size limit. Other encoders use a single pass and default to MKV with the other streams copied. The WebM size limit does not apply to those encodes.
+
+For WebM, `-subs` burns subtitles from the first input into the video. This requires an FFmpeg build with the `subtitles` filter (libass). Use output seeking with `-subs` to keep subtitle timing aligned. To select a different subtitle file, pass the FFmpeg `subtitles` filter through `-vf`.
+
+### WebM size limits
+
+The `--size-limit` option sets the maximum WebM size in MiB. Use `0` to disable the limit. If the first encode is too large, pwebm retries with a target bitrate and logs each retry.
+
+Warnings show how far the output exceeds the limit as a percentage. At 1,000% over the limit or more, pwebm shows the observed size and the limit in readable units, such as `Output reached 12.7 KiB, exceeding a limit of 524.3 B (CRF 24)`.
+
+pwebm allows up to 10 attempts per request, including the initial encode. It stops earlier if the next bitrate would be invalid or unchanged. If the WebM still exceeds the limit, the request fails. Try a higher limit or a shorter clip.
+
+For regular local WebM files, pwebm writes each attempt in a temporary directory next to the destination. It replaces the destination only after a successful encode and size check. A failed or cancelled encode leaves an existing file intact. This requires write access to the directory and space for both files. A forced process kill or power loss can leave a hidden `.pwebm-*` directory. Single-pass encodes, FFmpeg protocol URLs, pipes and devices still use direct output.
+
+### Examples
 
 ```bash
-bun i -g git+https://github.com/4ndrs/pwebm.git
+# Save a silent WebM with a generated name in the default directory
+pwebm -i input.mkv
+
+# Seek within the input and write to a specific file
+pwebm -ss 00:00:02.268 -to 00:00:10.310 -i input.mkv segment.webm
+
+# Seek in the output to keep burned-in subtitles in sync
+pwebm -i input.mkv -ss 00:00:02.268 -to 00:00:10.310 -subs subtitled.webm
+
+# Include Opus audio within a 6 MiB budget
+pwebm -i input.mkv --size-limit 6 audio.webm --extra-params -c:a libopus -b:a 128k
+
+# Encode H.264 video in MKV and copy the other streams
+pwebm -i input.mkv -c:v libx264 output.mkv
 ```
 
->[!NOTE]
->There is no build step for this script; the source code is used and executed as is. You can check, and follow its [entry point](./pwebm) to see how it works.
+## Queue status
+
+The first instance processes requests in order. Later invocations exit successfully as soon as the queue accepts their requests. Each request resolves relative paths, including `--video-path`, from the directory where you submitted it.
+
+Run `pwebm -status` from another terminal to print one JSON snapshot to stdout. This example shows the first of two requests on its first attempt.
+
+```json
+{
+  "stage": "FIRST-PASS",
+  "tries": 1,
+  "total": 2,
+  "current": 1
+}
+```
+
+During encoding, `current` is the request number starting at 1. `total` counts all requests accepted by this instance, including completed requests. It increases as soon as a request joins the queue, even between FFmpeg progress updates.
+
+| `stage` | Fields besides `stage` |
+| --- | --- |
+| `IDLE` | None. The instance has no pass progress to report yet. |
+| `SINGLE-PASS` | `current`, `total`, optional `percentage` |
+| `FIRST-PASS` | `current`, `total`, `tries` |
+| `SECOND-PASS` | `current`, `total`, `tries`, optional `percentage` |
+
+`tries` starts at 1 and increases when pwebm retries the same WebM request. Both passes of an attempt share that number. `percentage` describes the current pass and can be absent until FFmpeg reports progress.
+
+If no main instance is running, `pwebm -status` exits with code 1 and prints no JSON. Scripts should check the exit code before parsing stdout.
+
+If a probe, FFmpeg pass or size check fails, the main instance reports the request number and continues with the next request. It exits with code 1 after the queue drains if any request failed. Use `pwebm -kill` to stop the whole queue.
+
+## Logging
+
+By default, pwebm appends diagnostic messages and FFmpeg arguments to `~/.config/pwebm/pwebm.log`. You can follow the log with `tail -f`. Arrange log rotation separately if needed.
+
+Use `--no-log-file` to skip file logging for one invocation while keeping terminal progress and errors visible.
+
+```bash
+pwebm --no-log-file -i input.mkv clip.webm
+```
+
+The main instance controls logging for the encodes it runs. Passing the flag to a later invocation only affects that submitting process. To disable file logging across invocations, set `noLogFile = true` in the configuration file before starting the queue.
+
+## Configuration file
+
+Set defaults in `~/.config/pwebm/config.toml`. Command-line options override the corresponding defaults.
+
+| Key | CLI option |
+| --- | --- |
+| `encoder` | `-c:v` |
+| `crf` | `-crf` |
+| `deadline` | `-deadline` |
+| `cpuUsed` | `-cpu-used` |
+| `subs` | `-subs` |
+| `sizeLimit` | `--size-limit` |
+| `videoPath` | `--video-path` |
+| `noLogFile` | `--no-log-file` |
+
+### Example configuration
+
+```toml
+crf = 28
+subs = true
+sizeLimit = 3
+videoPath = "~/Videos/PureWebM"
+```
 
 ## Historical Background & Purpose
 
@@ -47,90 +164,3 @@ The script worked fine for me for 2 years, but maintenance and installation on n
 This new version is a lot more organized, and was written with cross-platform compatibility in mind, like using named pipes on Windows instead of unix sockets, and properly handling paths with `path.join()` instead of using hard coded paths. Unfortunately at the time of writing I haven't been able to test it on Windows yet, but the foundation is there for anyone who wants to try it out.
 
 The script was mainly written to use with [PureMPV](https://github.com/4ndrs/PureMPV) and [pwebm-helper](https://github.com/4ndrs/pwebm-helper), but it can be used independently as well, if you are comfortable with the command line.
-
-## Usage
-
-[Usage Preview](https://github.com/user-attachments/assets/1800f80c-db37-4fd4-9652-3e68aeb645d5)
-
-The script has different arguments that can be used to customize the encoding process. They are similar to ffmpeg's arguments, meaning we have `-i` for selecting inputs, `-c:v` for selecting the video codec, `-ss` for the start time, `-to` for the end time, and so on. The script supports both output seeking and input seeking with multiple inputs if needed. Here is an exhaustive list of the currently available arguments:
-
-|Argument|Details|
-|----------|------|
-|-h, --help| Show help message and exit|
-|-v, --version| Show version and exit|
-|-kill| Terminate the running pwebm instance, if there is any|
-|-status| Print JSON status. During encoding, `current` is the active request number and `total` includes all requests accepted so far, even between FFmpeg progress updates.|
-|-i| The input file to encode|
-|-ss| The start time of the segment to encode|
-|-to| The end time of the segment to encode|
-|-c:v| The video codec to use. Default is **libvpx-vp9**|
-|-crf| The Constant Rate Factor to use. Default is **24**|
-|-vf| The set of video filters to pass to ffmpeg|
-|-deadline| The deadline passed to ffmpeg for libvpx-vp9. Default is **good**|
-|-cpu-used|The cpu-used passed to ffmpeg for libvpx-vp9. Default is **0**|
-|-subs| Burn the subtitles|
-|-sl, --size-limit| The size limit in MiB. Default is **4**|
-|--video-path| The path to save the video files. Default is **~/Movies/pwebm/** on macOs, and **~/Videos/pwebm/** on everything else|
-|-ep, --extra-params| Extra parameters to pass to ffmpeg|
-
-If the codec option `c:v` is set to `libvpx` for v8 webms, or `libvpx-vp9` for vp9 webms, the script will generate a webm with the chosen options and size limit in MiB. If the codec is set to anything else, the script will generate an mkv file with all streams copied, including the attachments, and re-encode the video stream with the chosen crf; no size limitations will be applied here.
-
-The `subs` option will only trigger on webms, burning the subtitles onto the video stream. The internal implementation of this option is just picking the first input file's subtitles, and applying the subtitle filter to the resulting output. If you need to pick subtitles in a different file, you can use the `-vf` option to pass the subtitles filter manually for now.
-
->[!NOTE]
->The `subs` option doesn't work with input seeking. If you need to seek, make sure you are using output seeking, otherwise the resulting webm will have the subtitles burned at the wrong time.
-
-The `--size-limit` option sets the maximum WebM size in MiB. Use `0` to disable the limit. If the first encode is too large, pwebm retries with a target bitrate and logs each retry.
-
-Warnings show how far the output exceeds the limit as a percentage. At 1,000% over the limit or more, pwebm shows the observed size and the limit in readable units, such as `Output reached 12.7 KiB, exceeding a limit of 524.3 B (CRF 24)`.
-
-pwebm allows up to 10 attempts per request, including the initial encode. It stops earlier if the next bitrate would be invalid or unchanged. If the WebM still exceeds the limit, the request fails. Try a higher limit or a shorter clip.
-
-For regular local WebM files, pwebm writes each attempt in a temporary directory next to the destination. It replaces the destination only after a successful encode and size check. A failed or cancelled encode leaves an existing file intact. This requires write access to the directory and space for both files. A forced process kill or power loss can leave a hidden `.pwebm-*` directory. Single-pass encodes, FFmpeg protocol URLs, pipes and devices still use direct output.
-
-The `extra-params` option is a way to pass additional parameters to ffmpeg. This is an escape hatch, and can be used to replace internal defaults. Everything is passed as is, and there is no validation by the script, so make sure you are passing valid parameters.
-
-### Examples
-```bash
-# Encode a webm without audio, with a size limit of 4 MiB, and save it in the default video path with a random file name
-pwebm -i /tmp/Videos/nijinosaki.mkv
-
-# Encode a webm with a specific file name
-pwebm -i /tmp/Videos/nijinosaki.mkv /tmp/Videos/CUTE.webm
-
-# Encode a segment with input seeking
-pwebm -ss 00:00:02.268 -to 00:00:10.310 -i /tmp/Videos/nijinosaki.mkv
-
-# Encode a segment with output seeking and burnt subtitles
-pwebm -i /tmp/Videos/nijinosaki.mkv -ss 00:00:02.268 -to 00:00:10.310 -subs
-
-# Encode a webm with size limit of 6 MiB and audio
-pwebm -i /tmp/Videos/nijinosaki.mkv --size-limit 6 --extra-params -c:a libopus -b:a 128k
-
-# Encode an h264 mkv with crf 24 and other streams copied
-pwebm -ss 00:00:02.268 -to 00:00:10.310 -i /tmp/Videos/nijinosaki.mkv -c:v libx264
-```
-
-The script logs everything it does inside a log file located in `~/.config/pwebm/pwebm.log`, so you can check this file to see what params are used when executing ffmpeg. This file isn't currently rotated automatically in the script, so you might want to setup rotation with `logrotate` or similar.
-
-## Configuration File
-
-The defaults in the script can be configured with a configuration file located in `~/.config/pwebm/config.toml`. The file is a simple TOML file with the following options:
-
-|Key|Equivalent|
-|----------|------|
-|encoder| -c:v|
-|crf| -crf|
-|deadline| -deadline|
-|cpuUsed| -cpu-used|
-|subs|-subs|
-|sizeLimit| --size-limit|
-|videoPath| --video-path|
-
-Example:
-```toml
-crf = 28
-subs = true
-sizeLimit = 3
-videoPath = "~/Videos/PureWebM"
-```
