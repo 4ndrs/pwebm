@@ -4,6 +4,7 @@ import {
   HOMEPAGE,
   CLI_NAME,
   DESCRIPTION,
+  MAX_WEBM_ATTEMPTS,
 } from "./constants";
 
 import { config } from "./config";
@@ -63,6 +64,7 @@ Options:
                              the subtitles found in the first input file, to use a different file use
                              the -vf flag with the subtitles filter directly
   -sl, --size-limit <limit>  The size limit of the output file in MiB, use 0 for no limit (default is ${config.sizeLimit})
+                             WebM encoding stops after at most ${MAX_WEBM_ATTEMPTS} attempts, including the initial encode
   --video-path <path>        The video path where the video files are stored (default is ${config.videoPath})
                              this is overridden if the output file is specified
   --no-log-file              Don't log to the log file

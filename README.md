@@ -78,7 +78,9 @@ The `subs` option will only trigger on webms, burning the subtitles onto the vid
 >[!NOTE]
 >The `subs` option doesn't work with input seeking. If you need to seek, make sure you are using output seeking, otherwise the resulting webm will have the subtitles burned at the wrong time.
 
-The `size-limit` option sets the limit in MiB for the resulting webm file. If the file exceeds this limit, the script will retry encoding with a lower bitrate, and will keep retrying until the limit is met. The script will also keep track of the amount of retries, and will log this information in the log file. You can use `0` to disable the limit.
+The `--size-limit` option sets the maximum WebM size in MiB. Use `0` to disable the limit. If the first encode is too large, pwebm retries with a target bitrate and logs each retry.
+
+pwebm allows up to 10 attempts per request, including the initial encode. It stops earlier if the next bitrate would be invalid or unchanged. If the WebM still exceeds the limit, the main instance stops the queue and exits with code 1. The output may be oversized or incomplete. Try a higher limit or a shorter clip.
 
 The `extra-params` option is a way to pass additional parameters to ffmpeg. This is an escape hatch, and can be used to replace internal defaults. Everything is passed as is, and there is no validation by the script, so make sure you are passing valid parameters.
 

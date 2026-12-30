@@ -11,3 +11,5 @@ export const VERSION = packageJson.version;
 export const LICENSE = packageJson.license;
 export const HOMEPAGE = packageJson.homepage;
 export const DESCRIPTION = packageJson.description;
+
+export const MAX_WEBM_ATTEMPTS = 10;

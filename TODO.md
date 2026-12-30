@@ -10,7 +10,7 @@
 - [ ] pass false to -subs to disable subtitles (if enabled in the config)
 
 ### Might be nice to have
-- [ ] add limit for the amount of tries to redo a conversion
+- [x] limit the number of WebM encoding attempts
 - [ ] percentage bitrate offset when retrying a conversion with new calcs
 - [ ] handle no duration case, maybe adding an additional crf mode instead of bitrate calcs
 - [ ] multiple encodings at the same time
