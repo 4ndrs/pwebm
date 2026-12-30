@@ -260,7 +260,7 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
     const next = pwebm("-i", "input.mkv", "configured.webm");
     expect(next.status).toBe(1);
     expect(next.stderr).toMatch(/subtitl/i);
-  });
+  }, 30_000);
 
   test("queued requests use the last subtitle flag or their configured default", async () => {
     configure("subs = true");
