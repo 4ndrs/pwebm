@@ -65,9 +65,11 @@ Warnings show how far the output exceeds the limit as a percentage. At 1,000% ov
 
 pwebm allows up to 10 attempts per request, including the initial encode. It stops earlier if the next bitrate would be invalid or unchanged. If the WebM still exceeds the limit, the request fails. Try a higher limit or a shorter clip.
 
-For regular local WebM files, pwebm writes each attempt in a temporary directory next to the destination. It replaces the destination only after a successful encode and size check. A failed or cancelled encode leaves an existing file intact. This requires write access to the directory and space for both files. A forced process kill or power loss can leave a hidden `.pwebm-*` directory. Single-pass encodes, FFmpeg protocol URLs, pipes and devices still use direct output.
+For regular local WebM files, pwebm writes each attempt in a temporary directory next to the destination. It checks the completed file against the limit even if FFmpeg progress is redirected. A successful encode replaces the destination. A failed or cancelled encode leaves an existing file intact. This requires write access to the directory and space for both files. A forced process kill or power loss can leave a hidden `.pwebm-*` directory.
 
-Direct output cannot be checked before writing or rolled back on failure. If the duration is unknown and a WebM size limit is enabled, pwebm rejects direct output before the first pass. Use a regular local path such as `clip.webm`, set an output stop time with `-to`, or disable the limit with `--size-limit 0`. For a known duration, direct output size checks rely on FFmpeg progress reports and can miss an overage if reports are incomplete or redirected.
+With a positive limit and a known duration, a local `file:` destination gets the same protection. For example, `pwebm -i input.mkv -sl 2 file:clip.webm` checks the completed file against 2 MiB. If the duration is unknown, use a plain path such as `clip.webm` or supply an output stop time after the inputs with `-to`.
+
+Pipes, devices and other FFmpeg protocols require direct output. pwebm rejects them before encoding when a WebM limit is enabled, even with `-to`. Use `--size-limit 0` for direct output. Unlimited `file:` destinations and single-pass encodes also write directly. Direct writes cannot be rolled back on failure.
 
 ### Examples
 

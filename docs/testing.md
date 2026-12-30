@@ -63,10 +63,14 @@ It does not cover Windows shell shims, cancellation or the full Unix suite.
   holds the first request after reporting progress so the test can verify
   that live status omits the percentage. An oversized request should preserve
   the destination and allow the next request to run.
-- With unknown duration and a positive WebM limit, direct output to a device
-  should fail before encoding. A stop time or a zero limit allows direct output.
-  A failed size check must preserve a local `file:` destination even with
-  progress redirected.
+- With a positive WebM limit, devices and pipes should fail before encoding,
+  even with a known duration or an output stop time. A zero limit allows
+  direct output. With unknown duration, capped `file:` output still requires
+  a stop time. A plain local path works without one.
+- Redirect FFmpeg progress with `-ep -progress /dev/null` for a known-duration
+  clip and a local `file:` destination. A successful retry should produce a
+  playable file within the limit. An impossible limit should preserve the
+  previous file, remove temporary output and allow later requests to run.
 - Normal shutdown should leave no socket or error output. On Bun 1.5.0,
   the socket test reproduces the spurious cleanup error in pwebm 1.0.0.
 - A size-limited WebM should retry and stay within the requested byte budget
