@@ -38,6 +38,7 @@ If you omit the output file, pwebm generates a name from the Unix timestamp in m
 | `-deadline` | Choose `good` (default) or `best` for libvpx. |
 | `-cpu-used` | Set the libvpx speed from `0` (default) to `5`. Higher values favor speed over quality. |
 | `-subs` | Burn subtitles into a WebM. |
+| `--no-subs` | Disable automatic subtitle burning for this request. |
 | `-sl`, `--size-limit` | Set the [WebM size limit](#webm-size-limits) in MiB. Defaults to `4`. Use `0` to disable it. |
 | `--video-path` | Set the directory for generated filenames. Defaults to `~/Movies/pwebm/` on macOS and `~/Videos/pwebm/` elsewhere. An explicit output path takes precedence. |
 | `--no-log-file` | Disable [file logging](#logging) for this process. Terminal output stays visible. |
@@ -46,6 +47,8 @@ If you omit the output file, pwebm generates a name from the Unix timestamp in m
 ### Codecs and subtitles
 
 Use `-c:v libvpx` for VP8 or `-c:v libvpx-vp9` for VP9. Both produce WebM with a size limit. Other encoders use a single pass and default to MKV with the other streams copied. The WebM size limit does not apply to those encodes.
+
+If you set `subs = true` in your configuration, use `--no-subs` to skip subtitles for one request. The last of `-subs` and `--no-subs` wins. Later requests still use the configured default.
 
 For WebM, `-subs` burns subtitles from the first input into the video. This requires an FFmpeg build with the `subtitles` filter (libass). Use output seeking with `-subs` to keep subtitle timing aligned. To select a different subtitle file, pass the FFmpeg `subtitles` filter through `-vf`.
 
@@ -70,6 +73,9 @@ pwebm -ss 00:00:02.268 -to 00:00:10.310 -i input.mkv segment.webm
 
 # Seek in the output to keep burned-in subtitles in sync
 pwebm -i input.mkv -ss 00:00:02.268 -to 00:00:10.310 -subs subtitled.webm
+
+# Skip configured subtitles for this clip
+pwebm -i input.mkv --no-subs plain.webm
 
 # Include Opus audio within a 6 MiB budget
 pwebm -i input.mkv --size-limit 6 audio.webm --extra-params -c:a libopus -b:a 128k
@@ -130,7 +136,7 @@ Set defaults in `~/.config/pwebm/config.toml`. Command-line options override the
 | `crf` | `-crf` |
 | `deadline` | `-deadline` |
 | `cpuUsed` | `-cpu-used` |
-| `subs` | `-subs` |
+| `subs` | `-subs`, `--no-subs` |
 | `sizeLimit` | `--size-limit` |
 | `videoPath` | `--video-path` |
 | `noLogFile` | `--no-log-file` |

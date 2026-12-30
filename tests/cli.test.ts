@@ -250,6 +250,52 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
     });
   }, 30_000);
 
+  test("--no-subs overrides configured subtitles for one request", () => {
+    configure("subs = true");
+    createInput();
+    const encoded = pwebm("-i", "input.mkv", "--no-subs", "plain.webm");
+    expect(encoded.status, encoded.stderr).toBe(0);
+    expectVideo("plain.webm", "vp9");
+
+    const next = pwebm("-i", "input.mkv", "configured.webm");
+    expect(next.status).toBe(1);
+    expect(next.stderr).toMatch(/subtitl/i);
+  });
+
+  test("queued requests use the last subtitle flag or their configured default", async () => {
+    configure("subs = true");
+    createInput();
+    const fifo = run("mkfifo", "input.fifo");
+    expect(fifo.status, fifo.stderr).toBe(0);
+    const main = Bun.spawn(
+      [process.execPath, cli, "-i", "input.fifo", "-to", "1", "-c:v", "ffv1", "first.mkv"],
+      { ...sandbox(), stdout: "ignore", stderr: "pipe" },
+    );
+    const errors = new Response(main.stderr).text();
+    await withQueue(main, async () => {
+      for (const args of [
+        ["-subs", "--no-subs", "plain.webm"],
+        ["configured.webm"],
+        ["--no-subs", "-subs", "enabled.webm"],
+      ]) {
+        const queued = pwebm("-i", "input.mkv", ...args);
+        expect(queued.status, queued.stderr).toBe(0);
+      }
+
+      const feed = run("sh", "-c", "cat input.mkv > input.fifo");
+      expect(feed.status, feed.stderr).toBe(0);
+      expect(await main.exited).toBe(1);
+      expectVideo("first.mkv", "ffv1");
+      expectVideo("plain.webm", "vp9");
+      const stderr = await errors;
+      expect(stderr).toContain("Encoding 3 of 4");
+      expect(stderr).toContain("Encoding 4 of 4");
+      expect(stderr).toMatch(/subtitl/i);
+      expect(existsSync(join(home, "configured.webm"))).toBe(false);
+      expect(existsSync(join(home, "enabled.webm"))).toBe(false);
+    });
+  }, 30_000);
+
   test("encodes VP9 and shuts down without a socket error", () => {
     createInput();
     const encoded = pwebm("-i", "input.mkv", "output.webm");
