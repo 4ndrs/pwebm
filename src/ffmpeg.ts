@@ -569,15 +569,14 @@ const generateRandomFilename = () =>
     .padStart(3, "0");
 
 const getSeconds = (timestamp: string) => {
-  const parts = timestamp.split(":").map(Number);
+  // FFmpeg accepts a decimal value or a clock time, followed by an optional unit.
+  const match = /^((?:(?:\d+:)?[0-5]?\d:[0-5]?\d|\+?\d+)(?:\.\d*)?)(ms|us|s)?$/.exec(timestamp);
+  if (!match) return NaN;
 
-  let seconds = 0;
-
-  while (parts.length) {
-    seconds = seconds * 60 + (parts.shift() || 0);
-  }
-
-  return Number(seconds.toFixed(3));
+  const [, time, unit] = match;
+  const value = time.split(":").reduce((seconds, part) => seconds * 60 + Number(part), 0);
+  const divisor = unit === "ms" ? 1_000 : unit === "us" ? 1_000_000 : 1;
+  return value / divisor;
 };
 
 const escapeSpecialCharacters = (value: string) =>

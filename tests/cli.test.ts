@@ -410,6 +410,23 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
     }
   }, 30_000);
 
+  test("a millisecond stop time allows direct output without input duration", () => {
+    createInput("-live", "1");
+    const encoded = pwebm("-i", "input.mkv", "-to", "500ms", "file:clip.webm");
+    expect(encoded.status, encoded.stderr).toBe(0);
+    expect(encoded.stdout).not.toMatch(/NaN|Infinity/);
+    expectVideo("clip.webm", "vp9", 6);
+  }, 30_000);
+
+  test("WebM retries use the full duration between suffixed timestamps", () => {
+    createInput("-live", "1");
+    const encoded = pwebm(
+      "-i", "input.mkv", "-ss", "0.25s", "-to", "750400us", "-sl", "0.001", "limited.webm",
+    );
+    // 0.001 MiB over 500.4 ms gives 16,763 bits/s. Rounding to 500 ms gives 16,777.
+    expect(encoded.stderr).toContain("Retrying with bitrate 16.76K");
+  }, 30_000);
+
   test("unknown duration omits live progress and a failed limit leaves the queue running", async () => {
     createInput("-live", "1");
     const clips = join(home, "clips");
