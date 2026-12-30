@@ -51,7 +51,15 @@ Use `-c:v libvpx` for VP8 or `-c:v libvpx-vp9` for VP9. Both produce WebM with a
 
 If you set `subs = true` in your configuration, use `--no-subs` to skip subtitles for one request. The last of `-subs`, `--subs-file` and `--no-subs` wins. Later requests still use the configured default.
 
-Both `-subs` and `--subs-file` require FFmpeg with the `subtitles` filter (libass). Use output seeking by placing `-ss` and `-to` after the last input. Input seeking can put subtitles out of sync.
+Both `-subs` and `--subs-file` require FFmpeg with the `subtitles` filter (libass).
+
+For a single input, use the original video's timestamps in external subtitle files. Whether you put `-ss` before or after `-i`, a cue already active at the cut appears immediately and later cues keep their original timing relative to the cut. If you use both, the output seek starts from the input seek point. For example, `-ss 2 -i input.mkv -ss 1` starts at source time 3 seconds.
+
+If you pass `-copyts` through `--extra-params`, FFmpeg preserves source timestamps and pwebm skips its input seek adjustment. A later `-nocopyts` restores the default behavior.
+
+For exact cue boundaries, pwebm uses the source time base and start time from FFprobe. With an output `-to`, pwebm only makes this extra check for regular local files. When timing metadata is unavailable, input seeking can shift a cue boundary by a frame.
+
+With multiple inputs, use output seeking for subtitles. pwebm only compensates for input seeking with a single input. Custom filters that change timestamps, such as `setpts`, can shift cues because `-vf` runs before subtitle rendering.
 
 Relative subtitle paths start in the directory where you submitted the request, even when queued. If the file is unreadable, that request fails and the queue continues.
 
@@ -80,8 +88,8 @@ pwebm -i input.mkv
 # Seek within the input and write to a specific file
 pwebm -ss 00:00:02.268 -to 00:00:10.310 -i input.mkv segment.webm
 
-# Seek in the output to keep burned-in subtitles in sync
-pwebm -i input.mkv -ss 00:00:02.268 -to 00:00:10.310 -subs subtitled.webm
+# Burn embedded subtitles while seeking in the input
+pwebm -ss 00:00:02.268 -to 00:00:10.310 -i input.mkv -subs subtitled.webm
 
 # Burn an external subtitle file using the original video's timestamps
 pwebm -i input.mkv -ss 1 -to 4 --subs-file "English captions.srt" clip.webm

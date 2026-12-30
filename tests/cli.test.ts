@@ -324,7 +324,252 @@ exec "$REAL_FFMPEG" "$@"
     });
   }, 30_000);
 
-  test.skipIf(!hasSubtitlesFilter())("queued --subs-file keeps cues aligned with output seeking", async () => {
+  const subtitleTest = test.skipIf(!hasSubtitlesFilter());
+
+  function encodeSubtitleClip(file: string, args: readonly string[], extra: readonly string[] = []) {
+    const result = pwebm(...args, file, ...extra);
+    expect(result.status, result.stderr).toBe(0);
+    const probe = run(
+      "ffprobe", "-v", "error", "-show_entries", "format=duration:frame=pts_time,duration_time",
+      "-of", "json", file,
+    );
+    expect(probe.status, probe.stderr).toBe(0);
+    const { frames, format } = JSON.parse(probe.stdout);
+    const pixels = 320 * 180;
+    const decoded = spawnSync("ffmpeg", [
+      "-v", "error", "-i", file, "-fps_mode", "passthrough", "-pix_fmt", "gray", "-f", "rawvideo", "-",
+    ], { ...sandbox(), maxBuffer: 8_000_000, timeout: 15_000 });
+    expect(decoded.status, decoded.stderr.toString()).toBe(0);
+    expect(decoded.stdout.length).toBe(frames.length * pixels);
+    const visible = Array.from({ length: frames.length }, (_, frame) =>
+      decoded.stdout.subarray(frame * pixels, (frame + 1) * pixels).some(value => value > 100)
+    );
+    const markers = Array.from({ length: frames.length }, (_, frame) =>
+      decoded.stdout[frame * pixels] > 100
+    );
+    return { frames, format, visible, markers };
+  }
+
+  subtitleTest("burns source-timed cues across seeks", () => {
+    const cues = [
+      "1\n00:00:00,750 --> 00:00:01,250\nEXPIRED",
+      "2\n00:00:02,000 --> 00:00:03,000\nACTIVE",
+      "3\n00:00:04,000 --> 00:00:04,500\nLATER",
+    ].join("\n\n") + "\n";
+    writeFileSync(join(home, "cues.srt"), cues);
+    // Distinguish the external file from the embedded stream.
+    writeFileSync(join(home, "external.srt"), cues.replace("04,500", "05,000"));
+    const input = run(
+      "ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+      "color=black:size=320x180:rate=12:duration=6", "-i", "cues.srt",
+      "-c:v", "ffv1", "-c:s", "srt", "input.mkv",
+    );
+    expect(input.status, input.stderr).toBe(0);
+
+    const cut = ["-ss", "00:00:02.500", "-to", "5.5", "-i", "input.mkv"];
+    const plain = encodeSubtitleClip("plain.webm", [...cut, "-subs", "--no-subs"]);
+    expect(plain.visible).toEqual(Array(36).fill(false));
+    expect(Number(plain.format.duration)).toBeCloseTo(3, 3);
+    // A cut between frames must preserve the plain encode’s timing, even on FFmpeg 7.1.
+    const fractional = ["-ss", "2.268", "-i", "input.mkv", "-ss", "0.5", "-to", "3.5"];
+    // The input time base is 1 ms. Rounding down here extends ACTIVE by one frame.
+    const halfTick = ["-ss", "2.0035", "-i", "input.mkv", "-to", "3"];
+    const reference = encodeSubtitleClip("fractional.webm", [...fractional, "--no-subs"]);
+    const halfReference = encodeSubtitleClip("half.webm", [...halfTick, "--no-subs"]);
+
+    for (const [name, subs, end] of [
+      ["embedded", ["-subs"], 54],
+      ["external", ["--subs-file", "external.srt"], 60],
+    ] as const) {
+      const offGrid = encodeSubtitleClip(`${name}-fractional.webm`, [...fractional, ...subs]);
+      expect(offGrid.frames).toEqual(reference.frames);
+      expect(offGrid.format).toEqual(reference.format);
+
+      const full = encodeSubtitleClip(`${name}.webm`, ["-i", "input.mkv", ...subs]).visible;
+      // Source frames at 12 fps, with the cut at frame 30 (2.5 seconds).
+      expect(full).toEqual(Array.from({ length: 72 }, (_, i) =>
+        (i >= 9 && i < 15) || (i >= 24 && i < 36) || (i >= 48 && i < end)
+      ));
+      const expected = full.slice(30, 66);
+      const output = ["-i", "input.mkv", "-ss", "2.5", "-to", "5.5"];
+      const both = ["-ss", "1", "-i", "input.mkv", "-ss", "1.5", "-to", "4.5"];
+      expect(encodeSubtitleClip(`${name}-input.webm`, [...cut, ...subs])).toEqual({ ...plain, visible: expected });
+      expect(encodeSubtitleClip(`${name}-output.webm`, [...output, ...subs])).toEqual({ ...plain, visible: expected });
+      expect(encodeSubtitleClip(`${name}-both.webm`, [...both, ...subs])).toEqual({ ...plain, visible: expected });
+
+      const half = encodeSubtitleClip(`${name}-half.webm`, [...halfTick, ...subs]);
+      expect(half.frames).toEqual(halfReference.frames);
+      expect(half.format).toEqual(halfReference.format);
+      const outputHalf = encodeSubtitleClip(`${name}-half-output.webm`, [
+        "-i", "input.mkv", "-ss", "2.0035", "-to", "5.0035", ...subs,
+      ]);
+      expect(half.visible).toEqual(outputHalf.visible);
+      expect(half.visible).toEqual(full.slice(25, 25 + half.frames.length));
+    }
+  }, 30_000);
+
+  subtitleTest("input seeking respects the last -copyts or -nocopyts option", () => {
+    writeFileSync(join(home, "cues.srt"), [
+      "1\n00:00:02,000 --> 00:00:03,000\nACTIVE",
+      "2\n00:00:04,000 --> 00:00:04,500\nLATER",
+    ].join("\n\n") + "\n");
+    const input = run(
+      "ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+      "color=black:size=320x180:rate=12:duration=6", "-i", "cues.srt",
+      "-c:v", "ffv1", "-c:s", "srt", "input.mkv",
+    );
+    expect(input.status, input.stderr).toBe(0);
+    const cut = ["-ss", "2.5", "-i", "input.mkv"];
+    const visible = Array.from({ length: 42 }, (_, i) => i < 6 || (i >= 18 && i < 24));
+    for (const [name, flags] of [
+      ["copy", ["-copyts"]],
+      ["zero", ["-nocopyts", "-copyts", "-start_at_zero"]],
+      ["reset", ["-copyts", "-nocopyts"]],
+    ] as const) {
+      const extra = ["--extra-params", ...flags];
+      const plain = encodeSubtitleClip(`${name}-plain.webm`, [...cut, "--no-subs"], extra);
+      for (const [source, subs] of [
+        ["embedded", ["-subs"]],
+        ["external", ["--subs-file", "cues.srt"]],
+      ] as const) {
+        const clip = encodeSubtitleClip(`${name}-${source}.webm`, [...cut, ...subs], extra);
+        expect(clip).toEqual({ ...plain, visible });
+      }
+    }
+  }, 30_000);
+
+  subtitleTest("renders cues on the first and last frames after scaling and input seeking", () => {
+    writeFileSync(join(home, "cues.srt"), [
+      "1\n00:00:00,750 --> 00:00:01,050\nFIRST",
+      "2\n00:00:01,900 --> 00:00:02,000\nLAST",
+    ].join("\n\n") + "\n");
+    const input = run(
+      "ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+      "color=black:size=640x360:rate=12:duration=2", "-i", "cues.srt",
+      "-c:v", "mpeg4", "-video_track_timescale", "10000000", "-c:s", "mov_text", "input.mp4",
+    );
+    expect(input.status, input.stderr).toBe(0);
+    const cut = ["-ss", "1", "-i", "input.mp4", "-vf", "scale=320:180"];
+    const plain = encodeSubtitleClip("plain.webm", [...cut, "--no-subs"]);
+    expect(plain.visible).toEqual(Array(12).fill(false));
+    const visible = Array.from({ length: 12 }, (_, frame) => frame === 0 || frame === 11);
+    for (const [name, subs] of [
+      ["embedded", ["-subs"]],
+      ["external", ["--subs-file", "cues.srt"]],
+    ] as const) {
+      expect(encodeSubtitleClip(`${name}.webm`, [...cut, ...subs])).toEqual({ ...plain, visible });
+    }
+  }, 30_000);
+
+  for (const [file, rate, start, options] of [
+    ["negative.mkv", "12", "2.0035", [
+      "-c:v", "ffv1", "-avoid_negative_ts", "disabled", "-output_ts_offset", "-0.001",
+    ]],
+    ["rational.avi", "30000/1001", "2.05205", ["-c:v", "ffv1"]],
+    ["shifted.mp4", "12", "2.092", [
+      "-c:v", "mpeg4", "-video_track_timescale", "12288", "-movie_timescale", "12288",
+      "-output_ts_offset", "0.001",
+    ]],
+  ] as const) {
+    subtitleTest(`input seeking restores source cue boundaries for ${file}`, () => {
+      writeFileSync(join(home, "cues.srt"), [
+        "1\n00:00:02,000 --> 00:00:03,000\nACTIVE",
+        "2\n00:00:04,000 --> 00:00:04,500\nLATER",
+      ].join("\n\n") + "\n");
+      const input = run(
+        "ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+        `color=black:size=320x180:rate=${rate}:duration=6`, ...options, file,
+      );
+      expect(input.status, input.stderr).toBe(0);
+      const subs = ["--subs-file", "cues.srt"];
+      const cut = ["-ss", start, "-i", file];
+      const plain = encodeSubtitleClip("plain.webm", [...cut, "--no-subs"]);
+      const output = encodeSubtitleClip("output.webm", ["-i", file, "-ss", start, ...subs]);
+      const clip = encodeSubtitleClip("clip.webm", [...cut, ...subs]);
+      expect(clip).toEqual({ ...plain, visible: output.visible });
+      // An explicit stop bypasses the duration probe, but needs the same clock.
+      const stopped = encodeSubtitleClip("stopped.webm", [...cut, "-to", "5", ...subs]);
+      expect(stopped).toEqual(clip);
+    }, 30_000);
+  }
+
+  for (const [file, scale, start, trim, first, last] of [
+    ["stop.mkv", 0, "2", ["-to", "3.0001"], 24, 59],
+    ["start.mkv", 0, "2", ["-ss", "0.5001", "-to", "3.5001"], 30, 65],
+    ["10MHz.mp4", 10_000_000, "2.5", ["-to", "3.166667"], 30, 68],
+    ["600kHz.mp4", 600_000, "2", ["-to", "3.083334"], 24, 60],
+    ["fractional.avi", 0, "2", ["-to", "3"], 24, 59],
+  ] as const) {
+    subtitleTest(`burning subtitles preserves output trim timing for ${file}`, () => {
+      writeFileSync(join(home, "cues.srt"), "1\n00:00:03,000 --> 00:00:04,000\nACTIVE\n");
+      const avi = file.endsWith(".avi");
+      const rate = avi ? "600001/50000" : "12";
+      const codecs = scale
+        ? ["-c:v", "mpeg4", "-video_track_timescale", String(scale), "-c:s", "mov_text"]
+        : ["-c:v", "ffv1", "-c:s", "srt"];
+      // Mark the first and last source frames of each cut in the top left.
+      const input = run(
+        "ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+        `color=black:size=320x180:rate=${rate}:duration=6`, ...(avi ? [] : ["-i", "cues.srt"]),
+        "-vf", `drawbox=w=32:h=32:color=white:t=fill:enable='eq(n,${first})+eq(n,${last})'`,
+        ...codecs, file,
+      );
+      expect(input.status, input.stderr).toBe(0);
+      const cut = ["-ss", start, "-i", file, ...trim];
+      const plain = encodeSubtitleClip("plain.webm", [...cut, "--no-subs"]);
+      expect(plain.frames).toHaveLength(last - first + 1);
+      expect(plain.markers[0]).toBe(true);
+      expect(plain.markers.at(-1)).toBe(true);
+      for (const [source, subs] of [
+        ["external", ["--subs-file", "cues.srt"]],
+        ["embedded", ["-subs"]],
+      ] as const) {
+        if (avi && source === "embedded") continue;
+        const clip = encodeSubtitleClip(`${source}.webm`, [...cut, ...subs]);
+        expect(clip.frames).toHaveLength(plain.frames.length);
+        expect(clip.frames).toEqual(plain.frames);
+        expect(clip.format).toEqual(plain.format);
+        expect(clip.markers).toEqual(plain.markers);
+        expect(clip.visible[15]).toBe(true);
+      }
+    }, 30_000);
+  }
+
+  for (const [file, scale, start, stop, boundary] of [
+    ["fine.mp4", 10_000_000, "2.5", "5.5", "000"],
+    ["framesync.mp4", 500_000, "2.5", "5.5", "000"],
+    ["half.mp4", 90_000, "2.00005", "5.00005", "000"],
+    ["truncated.mkv", 0, "2.0034999", "5.0034999", "001"],
+  ] as const) {
+    subtitleTest(`subtitle timing matches the source clock for ${file}`, () => {
+      writeFileSync(join(home, "cues.srt"), [
+        `1\n00:00:02,000 --> 00:00:03,${boundary}\nACTIVE`,
+        `2\n00:00:04,${boundary} --> 00:00:04,500\nLATER`,
+      ].join("\n\n") + "\n");
+      const codecs = scale
+        ? ["-c:v", "mpeg4", "-video_track_timescale", String(scale), "-c:s", "mov_text"]
+        : ["-c:v", "ffv1", "-c:s", "srt"];
+      const input = run(
+        "ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+        "color=black:size=320x180:rate=12:duration=6", "-i", "cues.srt", ...codecs, file,
+      );
+      expect(input.status, input.stderr).toBe(0);
+      const cut = ["-ss", start, "-i", file, "-to", "3"];
+      const plain = encodeSubtitleClip("plain.webm", [...cut, "--no-subs"]);
+      const output = encodeSubtitleClip("output.webm", [
+        "-i", file, "-ss", start, "-to", stop, "--subs-file", "cues.srt",
+      ]);
+      for (const [name, subs] of [
+        ["embedded", ["-subs"]],
+        ["external", ["--subs-file", "cues.srt"]],
+      ] as const) {
+        const clip = encodeSubtitleClip(`${name}.webm`, [...cut, ...subs]);
+        expect(clip).toEqual({ ...plain, visible: output.visible });
+      }
+    }, 30_000);
+  }
+
+  subtitleTest("queued --subs-file keeps cues aligned with output seeking", async () => {
     const input = run(
       "ffmpeg", "-v", "error", "-f", "lavfi", "-i",
       "color=black:size=320x180:rate=12:duration=4", "-c:v", "ffv1", "input.mkv",

@@ -3,6 +3,8 @@
 On Linux or macOS, install Bun and put `ffmpeg` and `ffprobe` on PATH.
 The status test uses the Unix `mkfifo` utility.
 The FFmpeg build needs the test source filter, FFV1, MJPEG, libvpx and libvpx-vp9.
+The subtitle timing tests run when the subtitles filter (libass) is available.
+They also use the MPEG-4 video and mov_text encoders for MP4 fixtures.
 CI uses Bun 1.5.0. Run these commands from the repository root.
 
 ```sh
