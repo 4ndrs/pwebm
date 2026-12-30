@@ -78,6 +78,15 @@ function verifyVideo(file: string) {
   ]);
 }
 
+function expectNoInstance(statusEnv: typeof env) {
+  const result = Bun.spawnSync([...bun, "-status"], {
+    cwd: root, env: statusEnv, timeout: 10_000,
+  });
+  assert.equal(result.exitCode, 1);
+  assert.equal(result.stdout.toString(), "");
+  assert.match(result.stderr.toString(), /^No current main instance running\r?\n$/);
+}
+
 async function checkListener(output: string) {
   // With -to, pwebm needn't probe duration. Hold the first FFmpeg read
   // until the status client has observed the queue, then serve both passes.
@@ -108,16 +117,12 @@ async function checkListener(output: string) {
     assert.deepEqual(JSON.parse(active.stdout), {
       stage: "FIRST-PASS", current: 1, total: 1, tries: 1,
     });
-    const isolated = Bun.spawnSync([...bun, "-status"], {
-      cwd: root,
-      env: {
-        ...env,
-        TMPDIR: windows ? root : mkdtempSync(join(root, "other-")),
-        PWEBM_TEST_PIPE_ID: crypto.randomUUID(),
-      },
-      timeout: 10_000,
-    });
-    assert.equal(isolated.exitCode, 1, "Another test run saw the active queue");
+    const isolated = {
+      ...env,
+      TMPDIR: windows ? root : mkdtempSync(join(root, "other-")),
+      PWEBM_TEST_PIPE_ID: crypto.randomUUID(),
+    };
+    expectNoInstance(isolated);
 
     const queued = "queued " + output;
     run([...bun, "-i", "input clip.mkv", queued]);
@@ -127,7 +132,7 @@ async function checkListener(output: string) {
     release.resolve();
     assert.equal(await main.exited, 0, await errors);
     assert.equal(await errors, "");
-    run([...bun, "-status"], 1);
+    expectNoInstance(env);
     verifyVideo(output);
     verifyVideo(queued);
   } finally {
