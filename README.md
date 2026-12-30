@@ -54,7 +54,9 @@ For WebM, `-subs` burns subtitles from the first input into the video. This requ
 
 ### WebM size limits
 
-The `--size-limit` option sets the maximum WebM size in MiB. Use `0` to disable the limit. If the first encode is too large, pwebm retries with a target bitrate and logs each retry.
+The `--size-limit` option sets the maximum WebM size in MiB. Use `0` to disable the limit. If the first encode is too large and the duration is known, pwebm retries with a target bitrate and logs each retry.
+
+When the duration is unknown, pwebm reports the active pass without a progress percentage. If the first encode exceeds the limit, the request fails because pwebm cannot calculate a retry bitrate. Set an output stop time after the inputs (for example, `pwebm -i input.mkv -to 10 clip.webm`) to give pwebm a duration for retries.
 
 Warnings show how far the output exceeds the limit as a percentage. At 1,000% over the limit or more, pwebm shows the observed size and the limit in readable units, such as `Output reached 12.7 KiB, exceeding a limit of 524.3 B (CRF 24)`.
 

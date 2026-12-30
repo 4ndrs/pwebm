@@ -69,10 +69,10 @@ function generatedWebm(directory: string) {
   return join(directory, files[0]);
 }
 
-function createInput() {
+function createInput(...muxerOptions: string[]) {
   const input = run(
     "ffmpeg", "-v", "error", "-f", "lavfi", "-i",
-    "testsrc2=size=160x90:rate=12", "-t", "1", "-c:v", "ffv1", "input.mkv",
+    "testsrc2=size=160x90:rate=12", "-t", "1", "-c:v", "ffv1", ...muxerOptions, "input.mkv",
   );
   expect(input.status, input.stderr).toBe(0);
 }
@@ -353,6 +353,58 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
     const same = pwebm("-i", "jump/../source.webm", "media/source.webm");
     expect(same.status).toBe(1);
     expect(same.stderr).toContain("overwrite an input");
+  }, 30_000);
+
+  test("encodes a finite input without duration metadata within the size limit", () => {
+    createInput("-live", "1");
+    const probe = run("ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "json", "input.mkv");
+    expect(probe.status, probe.stderr).toBe(0);
+    expect(JSON.parse(probe.stdout).format).not.toHaveProperty("duration");
+
+    const encoded = pwebm("-i", "input.mkv", "-sl", "0.1", "output.webm");
+    expect(encoded.status, encoded.stderr).toBe(0);
+    expect(encoded.stdout).not.toMatch(/NaN|Infinity/);
+    expect(statSync(join(home, "output.webm")).size).toBeLessThanOrEqual(0.1 * 1024 ** 2);
+    expectVideo("output.webm", "vp9");
+  }, 30_000);
+
+  test("unknown duration omits live progress and a failed limit leaves the queue running", async () => {
+    createInput("-live", "1");
+    const clips = join(home, "clips");
+    mkdirSync(clips);
+    const destination = join(clips, "saved.webm");
+    writeFileSync(destination, "previous output");
+
+    const main = Bun.spawn(
+      [process.execPath, cli, "-i", "input.mkv", "-vf", "realtime=speed=0.5", "-c:v", "ffv1", "first.mkv"],
+      { ...sandbox(), stdout: "pipe", stderr: "pipe" },
+    );
+    const progress = new Response(main.stdout).text();
+    const errors = new Response(main.stderr).text();
+    await withQueue(main, async () => {
+      const tiny = pwebm("-i", "input.mkv", "-sl", "0.001", destination);
+      expect(tiny.status, tiny.stderr).toBe(0);
+      const bounded = pwebm("-i", "input.mkv", "-to", "0.5", "last.webm");
+      expect(bounded.status, bounded.stderr).toBe(0);
+
+      // Allow FFmpeg to send a progress report during the paced single pass.
+      await Bun.sleep(650);
+      const status = pwebm("-status");
+      expect(status.status, status.stderr).toBe(0);
+      expect(JSON.parse(status.stdout)).toEqual({ stage: "SINGLE-PASS", current: 1, total: 3 });
+
+      expect(await main.exited).toBe(1);
+      expect(await progress).not.toMatch(/NaN|Infinity/);
+      const stderr = Bun.stripANSI(await errors);
+      expect(stderr).toContain("Encoding 2 of 3: Could not meet the 0.001 MiB size limit after 1 attempt.");
+      expect(stderr).toContain("duration");
+      expect(stderr).toContain("-to");
+      expect(stderr).not.toMatch(/Retrying with bitrate|NaN|Infinity/);
+      expect(readFileSync(destination, "utf8")).toBe("previous output");
+      expect(readdirSync(clips)).toEqual(["saved.webm"]);
+      expectVideo("first.mkv", "ffv1");
+      expectVideo("last.webm", "vp9", 6);
+    });
   }, 30_000);
 
   test("stops retrying an unreachable WebM size limit", () => {

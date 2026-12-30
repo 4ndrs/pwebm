@@ -3,7 +3,7 @@ import { MAX_WEBM_ATTEMPTS } from "./constants";
 type WebmAttempt = {
   attempt: number;
   bitrate: number;
-  duration: number;
+  duration: number | undefined;
   limitInBytes: number;
   outputBytes: number;
 };
@@ -27,6 +27,8 @@ export function decideWebmRetry({
   const offsetPercentage = Number(
     (((outputBytes - limitInBytes) / limitInBytes) * 100).toFixed(3),
   );
+  if (duration === undefined) return { action: "stop", offsetPercentage };
+
   const nextBitrate =
     attempt === 1
       ? Math.floor((limitInBytes / duration) * 8)

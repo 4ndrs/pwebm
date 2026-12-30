@@ -4,7 +4,7 @@ const Format = z.object({
   format_name: z.string(),
   format_long_name: z.string(),
   size: z.string().transform(Number),
-  duration: z.string().transform(Number),
+  duration: z.string().transform(Number).optional(),
   start_time: z.string(),
 });
 
