@@ -347,6 +347,29 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
     }
   }, 30_000);
 
+  subtitleTest("renders cues on the first and last frames after scaling and input seeking", () => {
+    writeFileSync(join(home, "cues.srt"), [
+      "1\n00:00:00,750 --> 00:00:01,050\nFIRST",
+      "2\n00:00:01,900 --> 00:00:02,000\nLAST",
+    ].join("\n\n") + "\n");
+    const input = run(
+      "ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+      "color=black:size=640x360:rate=12:duration=2", "-i", "cues.srt",
+      "-c:v", "mpeg4", "-video_track_timescale", "10000000", "-c:s", "mov_text", "input.mp4",
+    );
+    expect(input.status, input.stderr).toBe(0);
+    const cut = ["-ss", "1", "-i", "input.mp4", "-vf", "scale=320:180"];
+    const plain = encodeSubtitleClip("plain.webm", [...cut, "--no-subs"]);
+    expect(plain.visible).toEqual(Array(12).fill(false));
+    const visible = Array.from({ length: 12 }, (_, frame) => frame === 0 || frame === 11);
+    for (const [name, subs] of [
+      ["embedded", ["-subs"]],
+      ["external", ["--subs-file", "cues.srt"]],
+    ] as const) {
+      expect(encodeSubtitleClip(`${name}.webm`, [...cut, ...subs])).toEqual({ ...plain, visible });
+    }
+  }, 30_000);
+
   for (const [file, rate, start, options] of [
     ["negative.mkv", "12", "2.0035", [
       "-c:v", "ffv1", "-avoid_negative_ts", "disabled", "-output_ts_offset", "-0.001",

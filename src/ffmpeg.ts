@@ -210,10 +210,12 @@ const encodeRequest = async (args: ArgsSchema) => {
       if (Number.isSafeInteger(us) && us > 0) {
         const input = metadata?.[0] ?? probeLocalSubtitleInput(args);
         const offset = subtitleOffset(us, input);
-        // Render a full-frame copy at source time. feedback copies only the
-        // pixels back, leaving the original time base, PTS and duration intact.
-        subtitles = "null[base];[base][burned]feedback[clip][render];" +
-          `[render]setpts='PTS+${offset}',${subtitles}[burned];[clip]null`;
+        // setpts can discard frame durations. Take pixels from the rendered
+        // branch but keep the original frames as the only timing reference.
+        // repeatlast=0 prevents framesync from combining the two clocks.
+        subtitles = "split[base][render];[render]" +
+          `setpts='PTS+${offset}',${subtitles},setpts='PTS-${offset}'[burned];` +
+          "[base][burned]blend=all_opacity=0:repeatlast=0";
       }
     }
     if (args.vf) vf[1] += "," + subtitles;
