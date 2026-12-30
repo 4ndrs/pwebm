@@ -3,7 +3,8 @@ import { stageWebmOutput } from "./webm-output";
 import { queue } from "./queue";
 import { status } from "./status";
 import { logger } from "./logger";
-import { CLI_NAME, MAX_WEBM_ATTEMPTS } from "./constants";
+import { decideWebmRetry } from "./webm-retry";
+import { CLI_NAME } from "./constants";
 import { unlinkSync } from "fs";
 import { ArgsSchema } from "./schema/args";
 import { FFProbeSchema } from "./schema/ffprobe";
@@ -340,7 +341,7 @@ const encodeRequest = async (args: ArgsSchema) => {
       }
     };
 
-    let oversizedBytes = await runPass(
+    const oversizedBytes = await runPass(
       "second", secondPassCmd, args.cwd, onProgress, limitInBytes,
     );
 
@@ -349,23 +350,21 @@ const encodeRequest = async (args: ArgsSchema) => {
     }
 
     // Progress reports can be incomplete or redirected by --extra-params.
-    if (output && !oversizedBytes && limitInBytes > 0) {
-      const size = output.size;
-      if (size > limitInBytes) {
-        oversizedBytes = size;
-      }
-    }
-
-    if (!oversizedBytes) {
+    const outputBytes = oversizedBytes || (output && limitInBytes > 0 ? output.size : 0);
+    const decision = decideWebmRetry({
+      attempt: triesCount,
+      bitrate,
+      duration,
+      limitInBytes,
+      outputBytes,
+    });
+    if (decision.action === "accept") {
       break;
     }
 
-    const offsetPercentage = Number(
-      (((oversizedBytes - limitInBytes) / limitInBytes) * 100).toFixed(3),
-    );
-
+    const { offsetPercentage } = decision;
     const warning = offsetPercentage >= 1000
-      ? `Output reached ${formatSize(oversizedBytes)}, exceeding a limit of ${formatSize(limitInBytes)}`
+      ? `Output reached ${formatSize(outputBytes)}, exceeding a limit of ${formatSize(limitInBytes)}`
       : `Output exceeds the limit by ${offsetPercentage}%`;
     const setting = triesCount === 1
       ? `CRF ${args.crf}`
@@ -384,24 +383,14 @@ const encodeRequest = async (args: ArgsSchema) => {
       },
     );
 
-    const nextBitrate =
-      triesCount === 1
-        ? Math.floor((limitInBytes / duration) * 8)
-        : bitrate - Math.floor((Math.max(offsetPercentage, 0.02) / 100) * bitrate);
-
-    if (
-      triesCount >= MAX_WEBM_ATTEMPTS ||
-      !Number.isFinite(nextBitrate) ||
-      nextBitrate <= 0 ||
-      nextBitrate === bitrate
-    ) {
+    if (decision.action === "stop") {
       throw new EncodingError(
         `Could not meet the ${args.sizeLimit} MiB size limit after ${triesCount} ${triesCount === 1 ? "attempt" : "attempts"}. ` +
           "Increase the limit or use --size-limit 0 to disable it.",
       );
     }
 
-    bitrate = nextBitrate;
+    bitrate = decision.nextBitrate;
     for (const pass of [firstPassCmd, secondPassCmd]) {
       if (triesCount === 1) {
         pass[pass.lastIndexOf("-crf") + 1] = "10";
