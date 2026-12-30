@@ -19,6 +19,18 @@ let forceKilled = false;
 let passLogFile: string | undefined;
 let ffmpegProcess: Subprocess | undefined;
 
+function formatSize(bytes: number) {
+  if (bytes < 1) return "less than 1 byte";
+
+  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+  let unit = 0;
+  while (bytes >= 1024 && unit < units.length - 1) {
+    bytes /= 1024;
+    unit++;
+  }
+  return `${Number(bytes.toFixed(bytes < 10 ? 2 : 1))} ${units[unit]}`;
+}
+
 const encode = async (args: ArgsSchema) => {
   try {
     await encodeRequest(args);
@@ -352,8 +364,15 @@ const encodeRequest = async (args: ArgsSchema) => {
       (((oversizedBytes - limitInBytes) / limitInBytes) * 100).toFixed(3),
     );
 
+    const warning = offsetPercentage >= 1000
+      ? `Output reached ${formatSize(oversizedBytes)}, exceeding a limit of ${formatSize(limitInBytes)}`
+      : `Output exceeds the limit by ${offsetPercentage}%`;
+    const setting = triesCount === 1
+      ? `CRF ${args.crf}`
+      : `bitrate ${(bitrate / 1000).toFixed(2)}K`;
+
     logger.warn(
-      `${queue.getStatus()}: {RED}File size is greater than the limit by ${offsetPercentage}% with ${triesCount === 1 ? "crf " + args.crf : "bitrate " + (bitrate / 1000).toFixed(2) + "K"}{/RED}`,
+      `${queue.getStatus()}: {RED}${warning} (${setting}){/RED}`,
       {
         logToConsole: true,
         noDefaultColors: true,
