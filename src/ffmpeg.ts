@@ -243,11 +243,11 @@ const encodeRequest = async (args: ArgsSchema) => {
     "-1",
   ];
 
-  using output = stageWebmOutput(outFile, args);
-  if (!output && duration === undefined && args.sizeLimit > 0) {
+  using output = stageWebmOutput(outFile, args, duration);
+  if (!output && args.sizeLimit > 0) {
     throw new EncodingError(
-      "Cannot enforce a WebM size limit on direct output without a known duration. " +
-        "Use a regular local file, set -to after the inputs or disable the limit with --size-limit 0.",
+      "Cannot verify the complete WebM size on direct output. " +
+        "Use a regular local file or disable the limit with --size-limit 0.",
     );
   }
 

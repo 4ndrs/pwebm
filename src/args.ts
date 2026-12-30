@@ -71,6 +71,7 @@ Options:
   --no-subs                  Disable subtitle burning for this request, even with subs = true
                              The last of -subs, --subs-file and --no-subs wins
   -sl, --size-limit <limit>  The size limit of the output file in MiB, use 0 for no limit (default is ${config.sizeLimit})
+                             A positive limit requires a regular local file (file: also requires a known duration)
                              WebM encoding stops after at most ${MAX_WEBM_ATTEMPTS} attempts, including the initial encode
   --video-path <path>        The video path where the video files are stored (default is ${config.videoPath})
                              this is overridden if the output file is specified

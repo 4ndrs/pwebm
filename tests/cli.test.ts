@@ -233,7 +233,7 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
       for (const args of [
         ["-i", "missing.mkv", "missing.webm"],
         ["-i", "input.mkv", "-vf", "no_such_filter", "invalid.webm"],
-        ["-i", "input.mkv", "-sl", "0.00000001", "tiny.webm"],
+        ["-i", "input.mkv", "-sl", "0.00000001", "file:tiny.webm", "-ep", "-progress", "/dev/null"],
         ["-i", "input.mkv", "--extra-params", "-c:v"],
         ["-i", "input.mkv", "last.webm"],
       ]) {
@@ -473,6 +473,64 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
     expectVideo("output.webm", "vp9");
   }, 30_000);
 
+  test("a file: retry verifies the complete WebM with redirected progress", () => {
+    createInput();
+    const clips = join(home, "clips");
+    mkdirSync(clips);
+    const destination = join(clips, "saved.webm");
+    writeFileSync(destination, "previous output", { mode: 0o600 });
+    const encoded = pwebm(
+      "-i", "input.mkv", "-crf", "10", "-sl", "0.01", `file:${destination}`,
+      "-ep", "-progress", "/dev/null",
+    );
+    expect(encoded.status, encoded.stderr).toBe(0);
+    expect(encoded.stderr).toContain("Retrying with bitrate");
+    expect(statSync(destination).size).toBeLessThanOrEqual(0.01 * 1024 ** 2);
+    expect(statSync(destination).mode & 0o777).toBe(0o600);
+    expectVideo(destination, "vp9");
+    expect(readdirSync(clips)).toEqual(["saved.webm"]);
+  }, 30_000);
+
+  test("file: output cannot replace a hard link to an input", () => {
+    createInput();
+    linkSync(join(home, "input.mkv"), join(home, "alias.webm"));
+    const encoded = pwebm("-i", "file:input.mkv", "file:alias.webm");
+    expect(encoded.status).toBe(1);
+    expect(encoded.stderr).toContain("overwrite an input");
+    expectVideo("alias.webm", "ffv1");
+  }, 30_000);
+
+  test("cancelling a file: encode preserves the destination and removes staging", async () => {
+    const fifo = run("mkfifo", "input.fifo");
+    expect(fifo.status, fifo.stderr).toBe(0);
+    const destination = join(home, "saved.webm");
+    writeFileSync(destination, "previous output");
+    const main = Bun.spawn(
+      [process.execPath, cli, "-i", "input.fifo", "-to", "1", "file:saved.webm"],
+      { ...sandbox(), stdout: "ignore", stderr: "ignore" },
+    );
+    await withQueue(main, async () => {
+      expect(JSON.parse(pwebm("-status").stdout).stage).toBe("FIRST-PASS");
+      expect(pwebm("-kill").status).toBe(0);
+      expect(await main.exited).toBe(0);
+      expect(readFileSync(destination, "utf8")).toBe("previous output");
+      expect(readdirSync(home).filter((file) => file.startsWith(".pwebm-"))).toEqual([]);
+    });
+  }, 30_000);
+
+  test("an impossible limit preserves file: output with redirected progress", () => {
+    createInput();
+    const destination = join(home, "direct.webm");
+    writeFileSync(destination, "previous output");
+    const encoded = pwebm(
+      "-i", "input.mkv", "-sl", "0.001", "file:direct.webm", "-ep", "-progress", "/dev/null",
+    );
+    expect(encoded.status).toBe(1);
+    expect(encoded.stderr).toContain("Could not meet the 0.001 MiB size limit");
+    expect(readFileSync(destination, "utf8")).toBe("previous output");
+    expect(readdirSync(home).filter((file) => file.startsWith(".pwebm-"))).toEqual([]);
+  }, 30_000);
+
   test("a size limit preserves file: output without duration or FFmpeg progress", () => {
     createInput("-live", "1");
     const destination = join(home, "direct.webm");
@@ -480,25 +538,45 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
     const encoded = pwebm(
       "-i", "input.mkv", "-sl", "0.001", "file:direct.webm", "-ep", "-progress", "/dev/null",
     );
+    expect(encoded.stdout).not.toContain("Processing");
     expect(encoded.status).toBe(1);
     expect(readFileSync(destination, "utf8")).toBe("previous output");
   }, 30_000);
 
-  test("direct WebM output requires a duration or a disabled size limit", () => {
-    createInput("-live", "1");
-    const rejected = pwebm("-i", "input.mkv", "/dev/null");
-    expect(rejected.status).toBe(1);
-    expect(rejected.stdout).not.toContain("Processing");
-    expect(rejected.stderr).toContain("duration");
-    expect(rejected.stderr).toContain("--size-limit 0");
+  test("unlimited file: output still writes directly", () => {
+    createInput();
+    const destination = join(home, "direct.webm");
+    writeFileSync(destination, "previous output");
+    linkSync(destination, join(home, "alias.webm"));
+    const encoded = pwebm("-i", "input.mkv", "-sl", "0", "file:direct.webm");
+    expect(encoded.status, encoded.stderr).toBe(0);
+    expectVideo("alias.webm", "vp9");
+  }, 30_000);
 
-    for (const options of [["-to", "1"], ["-sl", "0"]]) {
-      const encoded = pwebm("-i", "input.mkv", ...options, "/dev/null");
-      expect(encoded.status, encoded.stderr).toBe(0);
+  test("a positive WebM limit rejects direct output even with a known duration", () => {
+    createInput();
+    for (const destination of ["/dev/null", "file:/dev/null", "pipe:1"]) {
+      const rejected = pwebm("-i", "input.mkv", destination, "-ep", "-progress", "/dev/null");
+      expect(rejected.status, destination).toBe(1);
+      expect(rejected.stdout).not.toContain("Processing");
+      expect(rejected.stderr).toContain("regular local file");
+      expect(rejected.stderr).toContain("--size-limit 0");
     }
   }, 30_000);
 
-  test("a millisecond stop time allows direct output without input duration", () => {
+  test("an output stop time does not make a device verifiable", () => {
+    createInput("-live", "1");
+    for (const options of [[], ["-to", "1"]]) {
+      const rejected = pwebm("-i", "input.mkv", ...options, "/dev/null");
+      expect(rejected.status).toBe(1);
+      expect(rejected.stdout).not.toContain("Processing");
+      expect(rejected.stderr).toContain("--size-limit 0");
+    }
+    const unlimited = pwebm("-i", "input.mkv", "-sl", "0", "/dev/null");
+    expect(unlimited.status, unlimited.stderr).toBe(0);
+  }, 30_000);
+
+  test("a millisecond stop time allows file: output without input duration", () => {
     createInput("-live", "1");
     const encoded = pwebm("-i", "input.mkv", "-to", "500ms", "file:clip.webm");
     expect(encoded.status, encoded.stderr).toBe(0);

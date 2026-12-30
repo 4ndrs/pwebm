@@ -15,8 +15,12 @@ import { EncodingError } from "./encoding-error";
 import { logger } from "./logger";
 import type { ArgsSchema } from "./schema/args";
 
-// FFmpeg protocols, pipes and devices must be written directly.
-export function stageWebmOutput(file: string, { cwd, inputs, subs }: ArgsSchema) {
+// Return undefined for destinations that require direct FFmpeg output.
+export function stageWebmOutput(
+  file: string,
+  { cwd, inputs, subs, sizeLimit }: ArgsSchema,
+  duration: number | undefined,
+) {
   try {
     // Let the filesystem follow symlinks before interpreting any ".." segments.
     const fromCwd = (name: string) =>
@@ -28,16 +32,19 @@ export function stageWebmOutput(file: string, { cwd, inputs, subs }: ArgsSchema)
       }
     };
 
-    if (file === "-" || (!path.isAbsolute(file) && /^[a-z][a-z0-9+.-]*:/i.test(file))) {
+    const fileProtocol = file.startsWith("file:");
+    const protocol = !path.isAbsolute(file) && /^[a-z][a-z0-9+.-]*:/i.test(file);
+    const stageProtocol = fileProtocol && sizeLimit > 0 && duration !== undefined;
+    if (file === "-" || (protocol && !stageProtocol)) {
       // FFmpeg cannot detect a collision with a file opened by the subtitle filter.
-      if (file.startsWith("file:") && typeof subs === "string") {
+      if (fileProtocol && typeof subs === "string") {
         const existing = statSync(fromCwd(file.slice(5)), { throwIfNoEntry: false });
         if (existing) protectInput(existing, subs);
       }
       return;
     }
 
-    const requested = fromCwd(file);
+    const requested = fromCwd(fileProtocol ? file.slice(5) : file);
     const entry = lstatSync(requested, { throwIfNoEntry: false });
     const destination = entry
       ? realpathSync.native(requested)
