@@ -10,5 +10,4 @@
 
 ## Encoding
 
-- Handle inputs without a known duration during progress reporting and size-limited retries.
 - Evaluate a bitrate safety margin to reduce repeated attempts near the size limit.

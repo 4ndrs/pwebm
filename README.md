@@ -57,13 +57,17 @@ Relative subtitle paths start in the directory where you submitted the request, 
 
 ### WebM size limits
 
-The `--size-limit` option sets the maximum WebM size in MiB. Use `0` to disable the limit. If the first encode is too large, pwebm retries with a target bitrate and logs each retry.
+The `--size-limit` option sets the maximum WebM size in MiB. Use `0` to disable the limit. If the first encode is too large and the duration is known, pwebm retries with a target bitrate and logs each retry.
+
+When the duration is unknown, pwebm reports the active pass without a progress percentage. If the first encode exceeds the limit, the request fails because pwebm cannot calculate a retry bitrate. Set an output stop time after the inputs (for example, `pwebm -i input.mkv -to 10 clip.webm`) to give pwebm a duration for retries.
 
 Warnings show how far the output exceeds the limit as a percentage. At 1,000% over the limit or more, pwebm shows the observed size and the limit in readable units, such as `Output reached 12.7 KiB, exceeding a limit of 524.3 B (CRF 24)`.
 
 pwebm allows up to 10 attempts per request, including the initial encode. It stops earlier if the next bitrate would be invalid or unchanged. If the WebM still exceeds the limit, the request fails. Try a higher limit or a shorter clip.
 
 For regular local WebM files, pwebm writes each attempt in a temporary directory next to the destination. It replaces the destination only after a successful encode and size check. A failed or cancelled encode leaves an existing file intact. This requires write access to the directory and space for both files. A forced process kill or power loss can leave a hidden `.pwebm-*` directory. Single-pass encodes, FFmpeg protocol URLs, pipes and devices still use direct output.
+
+Direct output cannot be checked before writing or rolled back on failure. If the duration is unknown and a WebM size limit is enabled, pwebm rejects direct output before the first pass. Use a regular local path such as `clip.webm`, set an output stop time with `-to`, or disable the limit with `--size-limit 0`. For a known duration, direct output size checks rely on FFmpeg progress reports and can miss an overage if reports are incomplete or redirected.
 
 ### Examples
 

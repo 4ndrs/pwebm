@@ -142,14 +142,15 @@ const encodeRequest = async (args: ArgsSchema) => {
 
     let previousProgressPercentage = 0;
     await runPass("single", cmd, args.cwd, (progress) => {
+      if (duration === undefined) return;
       const newProgressPercentage = Math.trunc(
         (progress.outTime * 100) / duration,
       );
 
-      if (newProgressPercentage !== previousProgressPercentage) {
+      if (Number.isFinite(newProgressPercentage) && newProgressPercentage !== previousProgressPercentage) {
         // only log unique percentage progress
         logger.info(
-          `${queue.getStatus()}: {BLUE}${Math.trunc((progress.outTime * 100) / duration)}%{/BLUE}`,
+          `${queue.getStatus()}: {BLUE}${newProgressPercentage}%{/BLUE}`,
           {
             logToConsole: true,
             fancyConsole: {
@@ -242,6 +243,14 @@ const encodeRequest = async (args: ArgsSchema) => {
     "-1",
   ];
 
+  using output = stageWebmOutput(outFile, args);
+  if (!output && duration === undefined && args.sizeLimit > 0) {
+    throw new EncodingError(
+      "Cannot enforce a WebM size limit on direct output without a known duration. " +
+        "Use a regular local file, set -to after the inputs or disable the limit with --size-limit 0.",
+    );
+  }
+
   passLogFile = path.join(TEMP_PATH, CLI_NAME + "2pass");
 
   const firstPassCmd = [
@@ -260,7 +269,6 @@ const encodeRequest = async (args: ArgsSchema) => {
     "-y",
   ];
 
-  using output = stageWebmOutput(outFile, args);
   const secondPassCmd = [
     ...cmd,
     ...noAudio,
@@ -323,14 +331,15 @@ const encodeRequest = async (args: ArgsSchema) => {
 
     let previousProgressPercentage = 0;
     const onProgress = (progress: ProgressSchema) => {
+      if (duration === undefined) return;
       const newProgressPercentage = Math.trunc(
         (progress.outTime * 100) / duration,
       );
 
-      if (newProgressPercentage !== previousProgressPercentage) {
+      if (Number.isFinite(newProgressPercentage) && newProgressPercentage !== previousProgressPercentage) {
         // only log unique percentage progress
         logger.info(
-          `${queue.getStatus()}: {BLUE}${Math.trunc((progress.outTime * 100) / duration)}%${triesCount > 1 ? ` {YELLOW}(try ${triesCount}){/YELLOW}` : ""}{/BLUE}`,
+          `${queue.getStatus()}: {BLUE}${newProgressPercentage}%${triesCount > 1 ? ` {YELLOW}(try ${triesCount}){/YELLOW}` : ""}{/BLUE}`,
           {
             logToConsole: true,
             fancyConsole: {
@@ -392,7 +401,9 @@ const encodeRequest = async (args: ArgsSchema) => {
     if (decision.action === "stop") {
       throw new EncodingError(
         `Could not meet the ${args.sizeLimit} MiB size limit after ${triesCount} ${triesCount === 1 ? "attempt" : "attempts"}. ` +
-          "Increase the limit or use --size-limit 0 to disable it.",
+          (duration === undefined
+            ? "Cannot calculate a retry bitrate without a known duration. Set -to after the inputs, increase the limit or use --size-limit 0 to disable it."
+            : "Increase the limit or use --size-limit 0 to disable it."),
       );
     }
 
@@ -564,71 +575,46 @@ const generateRandomFilename = () =>
     .padStart(3, "0");
 
 const getSeconds = (timestamp: string) => {
-  const parts = timestamp.split(":").map(Number);
+  // FFmpeg accepts a decimal value or a clock time, followed by an optional unit.
+  const match = /^((?:(?:\d+:)?[0-5]?\d:[0-5]?\d|[ \t\n\v\f\r]*\+?\d+)(?:\.\d*)?)(ms|us|s)?$/.exec(timestamp);
+  if (!match) return NaN;
 
-  let seconds = 0;
-
-  while (parts.length) {
-    seconds = seconds * 60 + (parts.shift() || 0);
-  }
-
-  return Number(seconds.toFixed(3));
+  const [, time, unit] = match;
+  const value = time.split(":").reduce((seconds, part) => seconds * 60 + Number(part), 0);
+  const divisor = unit === "ms" ? 1_000 : unit === "us" ? 1_000_000 : 1;
+  return value / divisor;
 };
 
 // Escape the filename for the filter option, then for the enclosing filtergraph.
 const escapeSubtitleFilename = (file: string) =>
   file.replace(/[\\':\s]/g, "\\$&").replace(/[\\'\[\],;\s]/g, "\\$&");
 
+function segmentDuration(end: number | undefined, startTime?: string) {
+  if (end === undefined) return undefined;
+  const seconds = end - (startTime ? getSeconds(startTime) : 0);
+  return Number.isFinite(seconds) && seconds > 0 ? seconds : undefined;
+}
+
 const deduceDuration = async (args: ArgsSchema) => {
-  // if output seeking stop time is set with no output start time, the
-  // duration will be the stop time
-  if (args.output?.stopTime && !args.output?.startTime) {
-    return getSeconds(args.output.stopTime);
-  } else if (args.output?.startTime && args.output?.stopTime) {
-    // if both output seeking start and stop times are set, let's remove
-    // the start time from the stop time
-    return getSeconds(args.output.stopTime) - getSeconds(args.output.startTime);
+  if (args.output?.stopTime) {
+    return segmentDuration(getSeconds(args.output.stopTime), args.output.startTime);
   }
 
   const { data: metadata, error } = getInputMetadata(args);
-
   if (error) {
     throw new EncodingError("Error reading the input metadata: " + error.message);
   }
 
-  // the following is a very simplistic approach to deduce the duration
-  // but should work for most cases
-
-  // the duration is only used for bitrate calculation for size limited
-  // webms and the percentage that is shown during the encoding process
-
-  // no output seeking, let's just pick the longest
-  const durations = getInputDurations(args.inputs, metadata);
-
-  return Math.max(...durations);
+  // The longest input is only a usable estimate if every input has a known end.
+  let longest = 0;
+  for (const [index, input] of args.inputs.entries()) {
+    const end = input.stopTime ? getSeconds(input.stopTime) : metadata[index].format.duration;
+    const duration = segmentDuration(end, input.startTime);
+    if (duration === undefined) return undefined;
+    longest = Math.max(longest, duration);
+  }
+  return longest || undefined;
 };
-
-const getInputDurations = (
-  inputs: ArgsSchema["inputs"],
-  metadata: FFProbeSchema[],
-) =>
-  metadata.map((input, index) => {
-    if (inputs[index].startTime && inputs[index].stopTime) {
-      return (
-        getSeconds(inputs[index].stopTime) - getSeconds(inputs[index].startTime)
-      );
-    }
-
-    if (inputs[index].startTime) {
-      return input.format.duration - getSeconds(inputs[index].startTime);
-    }
-
-    if (inputs[index].stopTime) {
-      return getSeconds(inputs[index].stopTime);
-    }
-
-    return input.format.duration;
-  });
 
 const getInputMetadata = ({ inputs, cwd }: ArgsSchema) => {
   const inputsMetadata: FFProbeSchema[] = [];

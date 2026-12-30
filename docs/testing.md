@@ -2,7 +2,7 @@
 
 On Linux or macOS, install Bun and put `ffmpeg` and `ffprobe` on PATH.
 The status test uses the Unix `mkfifo` utility.
-The FFmpeg build needs the test source filter, FFV1, libvpx and libvpx-vp9.
+The FFmpeg build needs the test source filter, FFV1, MJPEG, libvpx and libvpx-vp9.
 CI uses Bun 1.5.0. Run these commands from the repository root.
 
 ```sh
@@ -58,6 +58,15 @@ It does not cover Windows shell shims, cancellation or the full Unix suite.
   `-status` should immediately report request 1 of 2 in the same first pass
   and attempt. `-kill` should stop the queue with the second request pending.
   An output stop time should also work with a generated filename.
+- A finite Matroska input without duration and an MJPEG stream without start
+  time or duration should encode successfully. A private FFmpeg wrapper
+  holds the first request after reporting progress so the test can verify
+  that live status omits the percentage. An oversized request should preserve
+  the destination and allow the next request to run.
+- With unknown duration and a positive WebM limit, direct output to a device
+  should fail before encoding. A stop time or a zero limit allows direct output.
+  A failed size check must preserve a local `file:` destination even with
+  progress redirected.
 - Normal shutdown should leave no socket or error output. On Bun 1.5.0,
   the socket test reproduces the spurious cleanup error in pwebm 1.0.0.
 - A size-limited WebM should retry and stay within the requested byte budget
