@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import {
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -268,7 +269,7 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
       "color=black:size=320x180:rate=12:duration=4", "-c:v", "ffv1", "input.mkv",
     );
     expect(input.status, input.stderr).toBe(0);
-    const name = "it's a,b:[c];d\\e.srt";
+    const name = "it's a,b:[c];d\\e.srt \t";
     mkdirSync(join(home, "subs", "nested"), { recursive: true });
     symlinkSync("subs/nested", join(home, "link"));
     writeFileSync(join(home, "subs", name), "1\n00:00:02,000 --> 00:00:03,000\nVISIBLE TEXT\n");
@@ -303,6 +304,28 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
       expect(data.some((value) => value > 100)).toBe(frame === 18);
     }
   }, 30_000);
+
+  test.each([
+    ["~local.srt", "./~local.srt"],
+    ["~/~local.srt", "symlink.webm"],
+    ["$HOME/~local.srt", "hardlink.webm"],
+    ["./~local.srt", "file:~local.srt"],
+  ])(
+    "protects external subtitles %s when the output is %s",
+    (subtitle, output) => {
+      createInput();
+      const cue = "1\n00:00:00,000 --> 00:00:01,000\nKEEP ME\n";
+      const source = join(home, "~local.srt");
+      writeFileSync(source, cue);
+      symlinkSync("~local.srt", join(home, "symlink.webm"));
+      linkSync(source, join(home, "hardlink.webm"));
+
+      const result = pwebm("-i", "input.mkv", "--subs-file", subtitle, output);
+      expect(readFileSync(source, "utf8")).toBe(cue);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("overwrite an input");
+    },
+  );
 
   test("--subs-file requires a path before the next flag", () => {
     const result = pwebm("-i", "input.mkv", "--subs-file", "--no-subs");

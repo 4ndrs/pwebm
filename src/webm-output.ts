@@ -8,6 +8,7 @@ import {
   renameSync,
   rmSync,
   statSync,
+  type Stats,
 } from "node:fs";
 import path from "node:path";
 import { EncodingError } from "./encoding-error";
@@ -15,15 +16,27 @@ import { logger } from "./logger";
 import type { ArgsSchema } from "./schema/args";
 
 // FFmpeg protocols, pipes and devices must be written directly.
-export function stageWebmOutput(file: string, { cwd, inputs }: ArgsSchema) {
-  if (file === "-" || (!path.isAbsolute(file) && /^[a-z][a-z0-9+.-]*:/i.test(file))) {
-    return;
-  }
-
+export function stageWebmOutput(file: string, { cwd, inputs, subs }: ArgsSchema) {
   try {
     // Let the filesystem follow symlinks before interpreting any ".." segments.
     const fromCwd = (name: string) =>
       path.isAbsolute(name) ? name : cwd + path.sep + name;
+    const protectInput = (existing: Stats, input: string) => {
+      const source = statSync(fromCwd(input), { throwIfNoEntry: false });
+      if (source?.dev === existing.dev && source.ino === existing.ino) {
+        throw new EncodingError(`Output would overwrite an input: ${file}`);
+      }
+    };
+
+    if (file === "-" || (!path.isAbsolute(file) && /^[a-z][a-z0-9+.-]*:/i.test(file))) {
+      // FFmpeg cannot detect a collision with a file opened by the subtitle filter.
+      if (file.startsWith("file:") && typeof subs === "string") {
+        const existing = statSync(fromCwd(file.slice(5)), { throwIfNoEntry: false });
+        if (existing) protectInput(existing, subs);
+      }
+      return;
+    }
+
     const requested = fromCwd(file);
     const entry = lstatSync(requested, { throwIfNoEntry: false });
     const destination = entry
@@ -37,13 +50,9 @@ export function stageWebmOutput(file: string, { cwd, inputs }: ArgsSchema) {
     if (existing) {
       // Staging hides the final path from FFmpeg's own same-file check.
       for (const input of inputs) {
-        const source = statSync(fromCwd(input.file.replace(/^file:/, "")), {
-          throwIfNoEntry: false,
-        });
-        if (source?.dev === existing.dev && source.ino === existing.ino) {
-          throw new EncodingError(`Output would overwrite an input: ${file}`);
-        }
+        protectInput(existing, input.file.replace(/^file:/, ""));
       }
+      if (typeof subs === "string") protectInput(existing, subs);
       accessSync(destination, constants.W_OK);
     }
 

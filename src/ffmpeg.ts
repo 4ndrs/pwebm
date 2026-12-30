@@ -588,7 +588,7 @@ const getSeconds = (timestamp: string) => {
 
 // Escape the filename for the filter option, then for the enclosing filtergraph.
 const escapeSubtitleFilename = (file: string) =>
-  file.replace(/[\\':\s]/g, "\\$&").replace(/[\\'\[\],;]/g, "\\$&");
+  file.replace(/[\\':\s]/g, "\\$&").replace(/[\\'\[\],;\s]/g, "\\$&");
 
 const deduceDuration = async (args: ArgsSchema) => {
   // if output seeking stop time is set with no output start time, the
