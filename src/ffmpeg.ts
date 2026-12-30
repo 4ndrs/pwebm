@@ -285,6 +285,7 @@ const encodeRequest = async (args: ArgsSchema) => {
   const limitInBytes = args.sizeLimit * 1024 ** 2;
   let bitrate = 0;
   let triesCount = 1;
+  let measureAudio = !noAudio.length && !extraParams.includes("-an");
 
   while (true) {
     queue.showProgress("Processing the first pass", triesCount);
@@ -306,7 +307,9 @@ const encodeRequest = async (args: ArgsSchema) => {
     logger.info("Executing: " + secondPassCmd.join(" "));
 
     let previousProgressPercentage = 0;
+    let progressEnded = false;
     const onProgress = (progress: ProgressSchema) => {
+      progressEnded = progress.progress === "end";
       if (duration === undefined) return;
       const newProgressPercentage = Math.trunc(
         (progress.outTime * 100) / duration,
@@ -332,10 +335,12 @@ const encodeRequest = async (args: ArgsSchema) => {
 
     // Progress reports can be incomplete or redirected by --extra-params.
     const outputBytes = oversizedBytes || (output && limitInBytes > 0 ? output.size : 0);
-    const audioBytes = triesCount === 1 && output && duration !== undefined &&
-      outputBytes > limitInBytes && !noAudio.length && !extraParams.includes("-an")
+    const audioBytes = measureAudio && output && duration !== undefined && outputBytes > limitInBytes
       ? webmAudioBytes(output.file)
       : 0;
+    // A killed pass may have muxed only part of the audio. The next oversized
+    // file can give a tighter bound without projecting VBR or short tracks.
+    measureAudio = measureAudio && oversizedBytes > 0 && !progressEnded;
     const decision = decideWebmRetry({
       attempt: triesCount,
       bitrate,
@@ -374,7 +379,7 @@ const encodeRequest = async (args: ArgsSchema) => {
         `Could not meet the ${args.sizeLimit} MiB size limit after ${triesCount} ${triesCount === 1 ? "attempt" : "attempts"}. ` +
           (duration === undefined
             ? "Cannot calculate a retry bitrate without a known duration. Set -to after the inputs, increase the limit or use --size-limit 0 to disable it."
-            : audioBytes > 0
+            : decision.audioTooLarge
               ? "Output audio leaves no usable video bitrate. Lower the audio bitrate, increase the limit or use --size-limit 0 to disable it."
               : "Increase the limit or use --size-limit 0 to disable it."),
       );

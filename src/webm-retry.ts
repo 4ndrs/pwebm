@@ -11,7 +11,7 @@ type WebmAttempt = {
 
 type WebmDecision =
   | { action: "accept" }
-  | { action: "stop"; offsetPercentage: number }
+  | { action: "stop"; offsetPercentage: number; audioTooLarge?: boolean }
   | { action: "retry"; offsetPercentage: number; nextBitrate: number };
 
 export function decideWebmRetry({
@@ -31,10 +31,14 @@ export function decideWebmRetry({
   );
   if (duration === undefined) return { action: "stop", offsetPercentage };
 
+  const videoBudget = Math.floor(((limitInBytes - audioBytes) / duration) * 8);
   const nextBitrate =
     attempt === 1
-      ? Math.floor(((limitInBytes - audioBytes) / duration) * 8)
-      : bitrate - Math.floor((Math.max(offsetPercentage, 0.02) / 100) * bitrate);
+      ? videoBudget
+      : Math.min(
+          videoBudget,
+          bitrate - Math.floor((Math.max(offsetPercentage, 0.02) / 100) * bitrate),
+        );
 
   if (
     attempt >= MAX_WEBM_ATTEMPTS ||
@@ -42,13 +46,13 @@ export function decideWebmRetry({
     nextBitrate <= 0 ||
     nextBitrate === bitrate
   ) {
-    return { action: "stop", offsetPercentage };
+    return { action: "stop", offsetPercentage, audioTooLarge: audioBytes > 0 && videoBudget <= 0 };
   }
 
   return { action: "retry", offsetPercentage, nextBitrate };
 }
 
-// Count muxed audio once, after FFmpeg has resolved stream maps and overrides.
+// Count muxed audio, after FFmpeg has resolved stream maps and overrides.
 // A packet cap or an interrupted encode can only give us a lower bound.
 export function webmAudioBytes(file: string): number {
   try {

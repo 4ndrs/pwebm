@@ -88,26 +88,25 @@ function createAudioInput() {
   expect(input.status, input.stderr).toBe(0);
 }
 
-function expectOpusOutput(limit: number, tracks = 1) {
-  expect(statSync(join(home, "audio.webm")).size).toBeLessThanOrEqual(limit * 1024 ** 2);
+function probeStreams(file: string) {
   const probe = run(
     "ffprobe", "-v", "error", "-count_frames", "-show_entries",
-    "stream=codec_name,nb_read_frames", "-of", "json", "audio.webm",
+    "stream=codec_name,nb_read_frames", "-of", "json", file,
   );
   expect(probe.status, probe.stderr).toBe(0);
-  expect(JSON.parse(probe.stdout).streams).toEqual([
+  return JSON.parse(probe.stdout).streams;
+}
+
+function expectOpusOutput(limit: number, tracks = 1) {
+  expect(statSync(join(home, "audio.webm")).size).toBeLessThanOrEqual(limit * 1024 ** 2);
+  expect(probeStreams("audio.webm")).toEqual([
     { codec_name: "vp9", nb_read_frames: "24" },
     ...Array(tracks).fill({ codec_name: "opus", nb_read_frames: expect.stringMatching(/^10[01]$/) }),
   ]);
 }
 
 function expectVideo(file: string, codec: string, frames = 12) {
-  const probe = run(
-    "ffprobe", "-v", "error", "-count_frames", "-show_entries",
-    "stream=codec_name,nb_read_frames", "-of", "json", file,
-  );
-  expect(probe.status, probe.stderr).toBe(0);
-  expect(JSON.parse(probe.stdout).streams).toEqual([
+  expect(probeStreams(file)).toEqual([
     { codec_name: codec, nb_read_frames: String(frames) },
   ]);
 }
@@ -733,6 +732,41 @@ exec "$REAL_FFMPEG" "$@"
     expect(retries.length).toBeGreaterThan(0);
     expect(retries.length).toBeLessThan(5);
     expectOpusOutput(0.05);
+  }, 30_000);
+
+  test("a later attempt can reveal more audio after an early stop", () => {
+    createAudioInput();
+    // Reproduce a progress kill at 1.2 seconds without racing the encoder.
+    // The following attempts run normally with progress redirected.
+    writeFileSync(join(home, "ffmpeg"), `#!/bin/sh
+set -eu
+case " $* " in
+  *" -pass 2 "*)
+    if [ ! -f attempted ]; then
+      touch attempted
+      for arg do
+        case "$arg" in *.webm) destination=$arg ;; esac
+      done
+      "$REAL_FFMPEG" -v error -i audio.mkv -t 1.2 -c:v libvpx-vp9 -lossless 1 \\
+        -c:a libopus -b:a 128k -vbr off "$destination"
+      printf 'total_size=%s\\nout_time_us=1200000\\nprogress=continue\\n' "$(wc -c < "$destination")"
+      exit 0
+    fi
+    ;;
+esac
+exec "$REAL_FFMPEG" "$@"
+`, { mode: 0o700 });
+    const { cwd, env } = sandbox();
+    const encoded = spawnSync(process.execPath, [
+      cli, "-i", "audio.mkv", "-sl", "0.045", "audio.webm",
+      "-ep", "-c:a", "libopus", "-b:a", "128k", "-vbr", "off", "-progress", "/dev/null",
+    ], {
+      cwd, encoding: "utf8", timeout: 15_000,
+      env: { ...env, PATH: `${home}:${env.PATH}`, REAL_FFMPEG: Bun.which("ffmpeg")! },
+    });
+    expect(encoded.status, encoded.stderr).toBe(0);
+    expect(encoded.stderr).toContain("Retrying with bitrate");
+    expectOpusOutput(0.045);
   }, 30_000);
 
   test("audio alone exceeding the limit preserves the previous WebM", () => {

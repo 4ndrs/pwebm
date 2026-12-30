@@ -87,7 +87,9 @@ It does not cover Windows shell shims, cancellation or the full Unix suite.
   overridden rates, VBR silence and two mapped copies of an Opus track.
   Disabled and unmapped audio should keep the silent retry target. A 0.02 MiB
   limit with the same CBR audio should fail before retrying and preserve the
-  previous output.
+  previous output. A private FFmpeg wrapper reports an early stop with only
+  1.2 seconds of audio. The next oversized encode includes the full track,
+  and the following retry should account for those additional bytes.
 - Failed or cancelled local WebM requests should leave the destination
   unchanged and remove temporary output. Verify that a successful retry
   replaces the previous file and that an input cannot replace itself.
