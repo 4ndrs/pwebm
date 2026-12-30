@@ -277,7 +277,7 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
     const pixels = 320 * 180;
     const decoded = spawnSync("ffmpeg", [
       "-v", "error", "-i", file, "-fps_mode", "passthrough", "-pix_fmt", "gray", "-f", "rawvideo", "-",
-    ], { ...sandbox(), maxBuffer: 5_000_000, timeout: 15_000 });
+    ], { ...sandbox(), maxBuffer: 8_000_000, timeout: 15_000 });
     expect(decoded.status, decoded.stderr.toString()).toBe(0);
     expect(decoded.stdout.length).toBe(frames.length * pixels);
     const visible = Array.from({ length: frames.length }, (_, frame) =>
@@ -346,6 +346,38 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
       expect(half.visible).toEqual(full.slice(25, 25 + half.frames.length));
     }
   }, 30_000);
+
+  for (const [file, rate, start, options] of [
+    ["negative.mkv", "12", "2.0035", [
+      "-c:v", "ffv1", "-avoid_negative_ts", "disabled", "-output_ts_offset", "-0.001",
+    ]],
+    ["rational.avi", "30000/1001", "2.05205", ["-c:v", "ffv1"]],
+    ["shifted.mp4", "12", "2.092", [
+      "-c:v", "mpeg4", "-video_track_timescale", "12288", "-movie_timescale", "12288",
+      "-output_ts_offset", "0.001",
+    ]],
+  ] as const) {
+    subtitleTest(`input seeking restores source cue boundaries for ${file}`, () => {
+      writeFileSync(join(home, "cues.srt"), [
+        "1\n00:00:02,000 --> 00:00:03,000\nACTIVE",
+        "2\n00:00:04,000 --> 00:00:04,500\nLATER",
+      ].join("\n\n") + "\n");
+      const input = run(
+        "ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+        `color=black:size=320x180:rate=${rate}:duration=6`, ...options, file,
+      );
+      expect(input.status, input.stderr).toBe(0);
+      const subs = ["--subs-file", "cues.srt"];
+      const cut = ["-ss", start, "-i", file];
+      const plain = encodeSubtitleClip("plain.webm", [...cut, "--no-subs"]);
+      const output = encodeSubtitleClip("output.webm", ["-i", file, "-ss", start, ...subs]);
+      const clip = encodeSubtitleClip("clip.webm", [...cut, ...subs]);
+      expect(clip).toEqual({ ...plain, visible: output.visible });
+      // An explicit stop bypasses the duration probe, but needs the same clock.
+      const stopped = encodeSubtitleClip("stopped.webm", [...cut, "-to", "5", ...subs]);
+      expect(stopped).toEqual(clip);
+    }, 30_000);
+  }
 
   for (const [file, scale, start, trim, first, last] of [
     ["stop.mkv", 0, "2", ["-to", "3.0001"], 24, 59],

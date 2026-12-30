@@ -5,7 +5,7 @@ import { status } from "./status";
 import { logger } from "./logger";
 import { decideWebmRetry } from "./webm-retry";
 import { CLI_NAME } from "./constants";
-import { accessSync, constants, unlinkSync } from "fs";
+import { accessSync, constants, statSync, unlinkSync } from "fs";
 import { ArgsSchema } from "./schema/args";
 import { FFProbeSchema } from "./schema/ffprobe";
 import { ProgressSchema } from "./schema/ffmpeg";
@@ -42,7 +42,7 @@ const encode = async (args: ArgsSchema) => {
 };
 
 const encodeRequest = async (args: ArgsSchema) => {
-  const duration = await deduceDuration(args);
+  const { duration, metadata } = deduceDuration(args);
 
   const inputs = args.inputs.flatMap((input) => {
     const result = [];
@@ -207,11 +207,9 @@ const encodeRequest = async (args: ArgsSchema) => {
     const start = args.inputs.length === 1 && args.inputs[0].startTime;
     if (start) {
       const us = seekMicroseconds(start);
-      if (us > 0) {
-        // Recover an integer track timescale when possible. Dividing by a
-        // floating-point tick duration can round an exact half tick down.
-        const rate = "if(eq(TB,1/round(1/TB)),round(1/TB),1/TB)";
-        const offset = `round(${us}*${rate}/1000000)`;
+      if (Number.isSafeInteger(us) && us > 0) {
+        const input = metadata?.[0] ?? probeLocalSubtitleInput(args);
+        const offset = subtitleOffset(us, input);
         // Render a full-frame copy at source time. feedback copies only the
         // pixels back, leaving the original time base, PTS and duration intact.
         subtitles = "null[base];[base][burned]feedback[clip][render];" +
@@ -608,6 +606,43 @@ function seekMicroseconds(timestamp: string) {
   return Math.round(getSeconds(truncated) * 1_000_000);
 }
 
+// An output stop time normally skips probing. Never open a pipe or network
+// stream a second time just to refine subtitle timing.
+function probeLocalSubtitleInput(args: ArgsSchema) {
+  const file = args.inputs[0].file.replace(/^file:/, "");
+  const local = path.isAbsolute(file) ? file : args.cwd + path.sep + file;
+  try {
+    if (statSync(local).isFile()) return getInputMetadata(args).data?.[0];
+  } catch {
+    // Let FFmpeg handle inputs that cannot be inspected as local files.
+  }
+}
+
+function subtitleOffset(us: number, input?: FFProbeSchema) {
+  // Fall back to the filter clock for unprobed inputs or a custom time base.
+  const rate = "if(eq(TB,1/round(1/TB)),round(1/TB),1/TB)";
+  let offset = `round(${us}*${rate}/1000000)`;
+  const startUs = Math.round(Number(input?.format.start_time ?? 0) * 1_000_000);
+  if (!input || !Number.isSafeInteger(startUs)) return offset;
+  const start = BigInt(startUs);
+  const clocks = new Set(input.streams.flatMap(stream =>
+    stream.codec_type === "video" && stream.time_base ? [stream.time_base] : []
+  ));
+  for (const clock of clocks) {
+    if (!/^[1-9]\d*\/[1-9]\d*$/.test(clock)) continue;
+    const [num, den] = clock.split("/").map(BigInt);
+    const divisor = num * 1_000_000n;
+    // FFmpeg rounds each absolute origin to the nearest tick, ties away
+    // from zero. Rounding just the seek loses a tick on some shifted inputs.
+    const ticks = (time: bigint) =>
+      (time * den + (time < 0n ? -divisor : divisor) / 2n) / divisor;
+    const delta = ticks(start + BigInt(us)) - ticks(start);
+    // Let FFmpeg select the video stream, including explicit -map overrides.
+    offset = `if(eq(TB,${clock}),${delta},${offset})`;
+  }
+  return offset;
+}
+
 // Escape the filename for the filter option, then for the enclosing filtergraph.
 const escapeSubtitleFilename = (file: string) =>
   file.replace(/[\\':\s]/g, "\\$&").replace(/[\\'\[\],;\s]/g, "\\$&");
@@ -618,9 +653,9 @@ function segmentDuration(end: number | undefined, startTime?: string) {
   return Number.isFinite(seconds) && seconds > 0 ? seconds : undefined;
 }
 
-const deduceDuration = async (args: ArgsSchema) => {
+const deduceDuration = (args: ArgsSchema) => {
   if (args.output?.stopTime) {
-    return segmentDuration(getSeconds(args.output.stopTime), args.output.startTime);
+    return { duration: segmentDuration(getSeconds(args.output.stopTime), args.output.startTime) };
   }
 
   const { data: metadata, error } = getInputMetadata(args);
@@ -633,10 +668,10 @@ const deduceDuration = async (args: ArgsSchema) => {
   for (const [index, input] of args.inputs.entries()) {
     const end = input.stopTime ? getSeconds(input.stopTime) : metadata[index].format.duration;
     const duration = segmentDuration(end, input.startTime);
-    if (duration === undefined) return undefined;
+    if (duration === undefined) return { duration, metadata };
     longest = Math.max(longest, duration);
   }
-  return longest || undefined;
+  return { duration: longest || undefined, metadata };
 };
 
 const getInputMetadata = ({ inputs, cwd }: ArgsSchema) => {

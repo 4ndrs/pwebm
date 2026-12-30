@@ -55,6 +55,8 @@ Both `-subs` and `--subs-file` require FFmpeg with the `subtitles` filter (libas
 
 For a single input, use the original video's timestamps in external subtitle files. Whether you put `-ss` before or after `-i`, a cue already active at the cut appears immediately and later cues keep their original timing relative to the cut. If you use both, the output seek starts from the input seek point. For example, `-ss 2 -i input.mkv -ss 1` starts at source time 3 seconds.
 
+For exact cue boundaries, pwebm uses the source time base and start time from FFprobe. With an output `-to`, pwebm only makes this extra check for regular local files. When timing metadata is unavailable, input seeking can shift a cue boundary by a frame.
+
 With multiple inputs, use output seeking for subtitles. pwebm only compensates for input seeking with a single input. Custom filters that change timestamps, such as `setpts`, can shift cues because `-vf` runs before subtitle rendering.
 
 Relative subtitle paths start in the directory where you submitted the request, even when queued. If the file is unreadable, that request fails and the queue continues.

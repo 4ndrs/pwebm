@@ -19,6 +19,7 @@ const Video = Stream.extend({
   width: z.number(),
   height: z.number(),
   pix_fmt: z.string(),
+  time_base: z.string().optional(),
   start_time: z.string().optional(),
   duration: z.string().transform(Number).optional(),
 });
