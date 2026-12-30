@@ -15,8 +15,35 @@ For a focused run, use `bun test tests/cli.test.ts -t "socket"`.
 The [CLI tests](../tests/cli.test.ts) start a fresh process for each invocation.
 They use a short private directory for HOME, TMPDIR and the working directory.
 That keeps configuration, logs, sockets, pass files and output separate from
-a running copy of pwebm. The suite skips Windows because TMPDIR cannot
-isolate the shared named pipe there.
+a running copy of pwebm. The Unix suite skips Windows because it uses FIFOs
+and TMPDIR alone cannot isolate a Windows named pipe.
+
+## Windows packaged CLI
+
+From the repository root on Windows, with Bun 1.5.0, Node.js and npm,
+FFmpeg and FFprobe on PATH, run the following command in PowerShell.
+
+```powershell
+bun tests/windows-packaged.ts
+```
+
+The check needs npm registry access, loopback HTTP, testsrc2, FFV1 and
+libvpx-vp9. CI verifies the SHA-256 of the FFmpeg 8.1.1 Essentials archive
+before extracting it. The script packs the checkout with npm, installs the
+tarball with lifecycle scripts disabled and runs its entry point with Bun.
+It uses a disposable home, settings, cache, working directory and temporary
+files under a path containing spaces. Each run sets a random
+`PWEBM_TEST_PIPE_ID` for its children. Leave it unset for normal use.
+The check rejects packages that ignore the test ID before sending requests.
+
+A missing input must fail. A loopback server holds the first pass open
+until another CLI invocation checks status and queues a local synthetic
+clip. A different pipe must see no queue. Both outputs must contain 12
+VP9 frames, the main instance must exit cleanly and status must fail
+afterward. The check repeats on the same pipe to verify listener restart.
+CI requires the Windows completion message. Running this script on macOS
+or Linux exercises the same scenario with private Unix sockets only.
+It does not cover Windows shell shims, cancellation or the full Unix suite.
 
 ## What to check
 
