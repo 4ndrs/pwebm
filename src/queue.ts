@@ -1,4 +1,5 @@
-import { ffmpeg } from "./ffmpeg";
+import { EncodingError, ffmpeg } from "./ffmpeg";
+import { logger } from "./logger";
 import { ArgsSchema } from "./schema/args";
 
 const store: {
@@ -46,7 +47,16 @@ const processQueue = async () => {
       continue;
     }
 
-    await ffmpeg.encode(current);
+    try {
+      await ffmpeg.encode(current);
+    } catch (error) {
+      if (!(error instanceof EncodingError)) {
+        throw error;
+      }
+
+      logger.error(`${getStatus()}: ${error.message}`);
+      process.exitCode = 1;
+    }
   }
 
   store.processing = false;

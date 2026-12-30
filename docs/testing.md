@@ -39,6 +39,9 @@ isolate the shared named pipe there.
 - While the main instance waits on a FIFO, enqueue two requests from another
   directory. The last request reads the preceding WebM and writes to a relative
   video path. FFprobe verifies all three outputs in their expected directories.
+- Queue a missing input, a bad filter and an unreachable size limit between
+  two valid requests. Both valid outputs should play, the failures should be
+  identified by position, and the main instance should exit with code 1.
 
 ## Before changing dependencies
 

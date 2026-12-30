@@ -4,6 +4,8 @@ Utility to encode size restricted webm files with ffmpeg.
 
 The first running instance processes encoding requests in order. Each request uses the working directory where you ran it, including for relative input files, output files and `--video-path`.
 
+When an input probe, FFmpeg pass or size limit fails, the main instance reports the request number and continues with the next request. It exits with code 1 after the queue drains if any request failed. A later invocation exits successfully as soon as the queue accepts its request. Use `-kill` to stop the whole queue.
+
 When not specified, the output file name will be the current unix timestamp (with 13 digits plus 3 random additional ones, e.g.: `1741140729397902.webm`), and saved in `~/Movies/pwebm/` (macOS) or `~/Videos/pwebm/` (all others).
 
 # Installation
@@ -80,7 +82,7 @@ The `subs` option will only trigger on webms, burning the subtitles onto the vid
 
 The `--size-limit` option sets the maximum WebM size in MiB. Use `0` to disable the limit. If the first encode is too large, pwebm retries with a target bitrate and logs each retry.
 
-pwebm allows up to 10 attempts per request, including the initial encode. It stops earlier if the next bitrate would be invalid or unchanged. If the WebM still exceeds the limit, the main instance stops the queue and exits with code 1. The output may be oversized or incomplete. Try a higher limit or a shorter clip.
+pwebm allows up to 10 attempts per request, including the initial encode. It stops earlier if the next bitrate would be invalid or unchanged. If the WebM still exceeds the limit, the request fails. The output may be oversized or incomplete. Try a higher limit or a shorter clip.
 
 The `extra-params` option is a way to pass additional parameters to ffmpeg. This is an escape hatch, and can be used to replace internal defaults. Everything is passed as is, and there is no validation by the script, so make sure you are passing valid parameters.
 
