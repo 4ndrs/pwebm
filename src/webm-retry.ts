@@ -20,7 +20,7 @@ export function decideWebmRetry({
   limitInBytes,
   outputBytes,
 }: WebmAttempt): WebmDecision {
-  if (limitInBytes === 0 || outputBytes <= limitInBytes) {
+  if (outputBytes === 0 || limitInBytes === 0 || outputBytes <= limitInBytes) {
     return { action: "accept" };
   }
 
