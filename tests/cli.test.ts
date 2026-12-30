@@ -35,6 +35,25 @@ function pwebm(...args: string[]) {
   return run(process.execPath, cli, ...args);
 }
 
+async function withQueue(main: Bun.Subprocess, check: () => Promise<void>) {
+  const stopIfStuck = setTimeout(() => main.kill("SIGTERM"), 15_000);
+  try {
+    const deadline = Date.now() + 5_000;
+    while (!existsSync(join(home, "pwebm.sock"))) {
+      if (main.exitCode !== null || Date.now() >= deadline) {
+        throw new Error("The main instance did not start listening");
+      }
+      await Bun.sleep(10);
+    }
+
+    await check();
+  } finally {
+    clearTimeout(stopIfStuck);
+    if (main.exitCode === null) main.kill("SIGTERM");
+    await main.exited;
+  }
+}
+
 function configure(toml: string) {
   const dir = join(home, ".config", "pwebm");
   mkdirSync(dir, { recursive: true });
@@ -123,16 +142,7 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
       { ...sandbox(), stdout: "ignore", stderr: "ignore" },
     );
 
-    const stopIfStuck = setTimeout(() => main.kill("SIGTERM"), 15_000);
-    try {
-      const deadline = Date.now() + 5_000;
-      while (!existsSync(join(home, "pwebm.sock"))) {
-        if (main.exitCode !== null || Date.now() >= deadline) {
-          throw new Error("The main instance did not start listening");
-        }
-        await Bun.sleep(10);
-      }
-
+    await withQueue(main, async () => {
       const status = pwebm("-status");
       expect(status.status, status.stderr).toBe(0);
       expect(JSON.parse(status.stdout)).toMatchObject({
@@ -144,11 +154,42 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
       const stop = pwebm("-kill");
       expect(stop.status, stop.stderr).toBe(0);
       expect(await main.exited).toBe(0);
-    } finally {
-      clearTimeout(stopIfStuck);
-      if (main.exitCode === null) main.kill("SIGTERM");
-      await main.exited;
-    }
+    });
+  }, 30_000);
+
+  test("queued encodes use the submitting directory for relative paths", async () => {
+    createInput();
+    const first = join(home, "first");
+    mkdirSync(first);
+    const fifo = run("mkfifo", "first/input.fifo");
+    expect(fifo.status, fifo.stderr).toBe(0);
+
+    // One pass reads the FIFO once. The queued request must probe input.mkv in home.
+    const main = Bun.spawn(
+      [process.execPath, cli, "-i", "input.fifo", "-to", "1", "-c:v", "ffv1", "first.mkv"],
+      { ...sandbox(), cwd: first, stdout: "ignore", stderr: "pipe" },
+    );
+    await withQueue(main, async () => {
+      const queued = pwebm("-i", "input.mkv", "queued.webm");
+      expect(queued.status, queued.stderr).toBe(0);
+      // The next request depends on the previous output and uses a generated name.
+      const clips = join(home, "clips");
+      mkdirSync(clips);
+      const next = pwebm("-i", "queued.webm", "-c:v", "ffv1", "--video-path", "clips");
+      expect(next.status, next.stderr).toBe(0);
+      expect(existsSync(join(home, "queued.webm"))).toBe(false);
+
+      const feed = run("sh", "-c", "cat input.mkv > first/input.fifo");
+      expect(feed.status, feed.stderr).toBe(0);
+      expect(await main.exited, await new Response(main.stderr).text()).toBe(0);
+      expectVideo("first/first.mkv", "ffv1");
+      expectVideo("queued.webm", "vp9");
+      const files = readdirSync(clips);
+      expect(files).toHaveLength(1);
+      expectVideo(join(clips, files[0]), "ffv1");
+      expect(existsSync(join(first, "queued.webm"))).toBe(false);
+      expect(existsSync(join(home, "pwebm.sock"))).toBe(false);
+    });
   }, 30_000);
 
   test("encodes VP9 and shuts down without a socket error", () => {

@@ -2,7 +2,7 @@
 
 Utility to encode size restricted webm files with ffmpeg.
 
-When executed multiple times, the additional encoding requests will be put inside a queue that will be handled in the first instance that was executed.
+The first running instance processes encoding requests in order. Each request uses the working directory where you ran it, including for relative input files, output files and `--video-path`.
 
 When not specified, the output file name will be the current unix timestamp (with 13 digits plus 3 random additional ones, e.g.: `1741140729397902.webm`), and saved in `~/Movies/pwebm/` (macOS) or `~/Videos/pwebm/` (all others).
 

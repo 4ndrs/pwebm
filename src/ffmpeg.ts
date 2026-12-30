@@ -21,6 +21,8 @@ let ffmpegProcess: Subprocess | undefined;
 
 const encode = async (args: ArgsSchema) => {
   const duration = await deduceDuration(args);
+  const startPass = (cmd: string[]) =>
+    Bun.spawn({ cmd, cwd: args.cwd, stderr: "pipe" });
 
   const inputs = args.inputs.flatMap((input) => {
     const result = [];
@@ -118,7 +120,7 @@ const encode = async (args: ArgsSchema) => {
 
     stderr = "";
 
-    const singlePassProcess = Bun.spawn({ cmd, stderr: "pipe" });
+    const singlePassProcess = startPass(cmd);
 
     ffmpegProcess = singlePassProcess;
 
@@ -301,7 +303,7 @@ const encode = async (args: ArgsSchema) => {
 
     stderr = "";
 
-    const firstPassProcess = Bun.spawn({ cmd: firstPassCmd, stderr: "pipe" });
+    const firstPassProcess = startPass(firstPassCmd);
 
     ffmpegProcess = firstPassProcess;
 
@@ -344,7 +346,7 @@ const encode = async (args: ArgsSchema) => {
 
     stderr = "";
 
-    const secondPassProcess = Bun.spawn({ cmd: secondPassCmd, stderr: "pipe" });
+    const secondPassProcess = startPass(secondPassCmd);
 
     ffmpegProcess = secondPassProcess;
 
@@ -598,7 +600,7 @@ const deduceDuration = async (args: ArgsSchema) => {
     return getSeconds(args.output.stopTime) - getSeconds(args.output.startTime);
   }
 
-  const { data: metadata, error } = getInputMetadata(args.inputs);
+  const { data: metadata, error } = getInputMetadata(args);
 
   if (error) {
     logger.error("Error reading the input metadata");
@@ -641,7 +643,7 @@ const getInputDurations = (
     return input.format.duration;
   });
 
-const getInputMetadata = (inputs: { file: string }[]) => {
+const getInputMetadata = ({ inputs, cwd }: ArgsSchema) => {
   const inputsMetadata: FFProbeSchema[] = [];
 
   try {
@@ -655,7 +657,7 @@ const getInputMetadata = (inputs: { file: string }[]) => {
         "-print_format",
         "json",
         file,
-      ]);
+      ], { cwd });
 
       if (!ffprobeProcess.success) {
         throw new Error("Error reading the file " + file);
