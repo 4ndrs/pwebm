@@ -1,9 +1,9 @@
 import { queue } from "./queue";
 import { status } from "./status";
 import { logger } from "./logger";
-import { CLI_NAME } from "./constants";
+import { CLI_NAME, MAX_WEBM_ATTEMPTS } from "./constants";
 import { cleanExit } from "./utils";
-import { unlinkSync } from "fs";
+import { statSync, unlinkSync } from "fs";
 import { ArgsSchema } from "./schema/args";
 import { FFProbeSchema } from "./schema/ffprobe";
 import { ProgressSchema } from "./schema/ffmpeg";
@@ -271,20 +271,12 @@ const encode = async (args: ArgsSchema) => {
     "-y",
   ];
 
-  // first try tries to encode with just the crf value (constant quality mode
-  // triggered by b:v 0), subsequent tries will try to encode with bitrate calculation
-  // bitrate = size limit / duration * 8
-  // with the exceeding percentage removed in the following tries with a minimum of 0.02%
-
-  let failed: boolean;
+  // Start with constant quality, then target a bitrate if the WebM is too large.
+  const limitInBytes = args.sizeLimit * 1024 ** 2;
   let bitrate = 0;
   let triesCount = 1;
 
-  const limitInBytes = args.sizeLimit * 1024 ** 2; // convert from MiB to bytes
-
-  do {
-    failed = false;
-
+  while (true) {
     logger.info(
       `${queue.getStatus()}: {BLUE}Processing the first pass${triesCount > 1 ? ` {YELLOW}(try ${triesCount}){/YELLOW}` : ""}{/BLUE}`,
       {
@@ -352,7 +344,8 @@ const encode = async (args: ArgsSchema) => {
 
     let previousProgressPercentage = 0;
 
-    processStdout(secondPassProcess, (progress) => {
+    let oversizedBytes = 0;
+    const progressDone = processStdout(secondPassProcess, (progress) => {
       const newProgressPercentage = Math.trunc(
         (progress.outTime * 100) / duration,
       );
@@ -376,69 +369,102 @@ const encode = async (args: ArgsSchema) => {
         previousProgressPercentage = newProgressPercentage;
       }
 
-      if (limitInBytes === 0 || failed || progress.totalSize <= limitInBytes) {
-        return;
+      if (
+        limitInBytes !== 0 &&
+        !oversizedBytes &&
+        progress.totalSize > limitInBytes
+      ) {
+        oversizedBytes = progress.totalSize;
+        secondPassProcess.kill("SIGKILL");
       }
-
-      failed = true;
-
-      const offsetPercentage = Number(
-        (((progress.totalSize - limitInBytes) / limitInBytes) * 100).toFixed(3),
-      );
-
-      logger.warn(
-        `${queue.getStatus()}: {RED}File size is greater than the limit by ${offsetPercentage}% with ${triesCount === 1 ? "crf " + args.crf : "bitrate " + (bitrate / 1000).toFixed(2) + "K"}{/RED}`,
-        {
-          logToConsole: true,
-          noDefaultColors: true,
-          fancyConsole: {
-            colors: true,
-            noNewLine: false,
-            clearPreviousLine: true,
-          },
-        },
-      );
-
-      if (triesCount === 1) {
-        bitrate = Math.floor((limitInBytes / duration) * 8);
-
-        // set the crf to 10 for a targeted bitrate next
-        firstPassCmd[firstPassCmd.lastIndexOf("-crf") + 1] = "10";
-        secondPassCmd[secondPassCmd.lastIndexOf("-crf") + 1] = "10";
-      } else {
-        const percent = offsetPercentage < 0.02 ? 0.02 : offsetPercentage;
-
-        bitrate -= Math.floor((percent / 100) * bitrate);
-      }
-
-      // replace the b:v 0 with the calculated bitrate
-      firstPassCmd[firstPassCmd.lastIndexOf("-b:v") + 1] = bitrate.toString();
-      secondPassCmd[secondPassCmd.lastIndexOf("-b:v") + 1] = bitrate.toString();
-
-      logger.warn(
-        `${queue.getStatus()}: {RED}Retrying with bitrate ${(bitrate / 1000).toFixed(2)}K{/RED}`,
-        {
-          logToConsole: true,
-          noDefaultColors: true,
-          fancyConsole: {
-            colors: true,
-            noNewLine: false,
-            clearPreviousLine: false,
-          },
-        },
-      );
-
-      triesCount++;
-
-      secondPassProcess.kill("SIGKILL");
     });
 
-    processStderr(secondPassProcess);
+    await Promise.all([
+      secondPassProcess.exited,
+      progressDone,
+      processStderr(secondPassProcess),
+    ]);
 
-    await secondPassProcess.exited;
-  } while (failed);
+    if (forceKilled) {
+      return;
+    }
 
-  if (ffmpegProcess.exitCode !== 0 && !forceKilled) {
+    // Progress reports can be incomplete or redirected by --extra-params.
+    if (!oversizedBytes && limitInBytes > 0 && secondPassProcess.exitCode === 0) {
+      const output = statSync(path.resolve(args.cwd, outFile), {
+        throwIfNoEntry: false,
+      });
+      if (output?.isFile() && output.size > limitInBytes) {
+        oversizedBytes = output.size;
+      }
+    }
+
+    if (!oversizedBytes) {
+      break;
+    }
+
+    const offsetPercentage = Number(
+      (((oversizedBytes - limitInBytes) / limitInBytes) * 100).toFixed(3),
+    );
+
+    logger.warn(
+      `${queue.getStatus()}: {RED}File size is greater than the limit by ${offsetPercentage}% with ${triesCount === 1 ? "crf " + args.crf : "bitrate " + (bitrate / 1000).toFixed(2) + "K"}{/RED}`,
+      {
+        logToConsole: true,
+        noDefaultColors: true,
+        fancyConsole: {
+          colors: true,
+          noNewLine: false,
+          clearPreviousLine: true,
+        },
+      },
+    );
+
+    const nextBitrate =
+      triesCount === 1
+        ? Math.floor((limitInBytes / duration) * 8)
+        : bitrate - Math.floor((Math.max(offsetPercentage, 0.02) / 100) * bitrate);
+
+    if (
+      triesCount >= MAX_WEBM_ATTEMPTS ||
+      !Number.isFinite(nextBitrate) ||
+      nextBitrate <= 0 ||
+      nextBitrate === bitrate
+    ) {
+      logger.error(
+        `Could not meet the ${args.sizeLimit} MiB size limit after ${triesCount} ${triesCount === 1 ? "attempt" : "attempts"}. ` +
+          "The output may be incomplete. Increase the limit or use --size-limit 0 to disable it.",
+      );
+      ffmpegProcess = undefined;
+      removePassLogFile();
+      return cleanExit(1);
+    }
+
+    bitrate = nextBitrate;
+    for (const pass of [firstPassCmd, secondPassCmd]) {
+      if (triesCount === 1) {
+        pass[pass.lastIndexOf("-crf") + 1] = "10";
+      }
+      pass[pass.lastIndexOf("-b:v") + 1] = bitrate.toString();
+    }
+
+    logger.warn(
+      `${queue.getStatus()}: {RED}Retrying with bitrate ${(bitrate / 1000).toFixed(2)}K{/RED}`,
+      {
+        logToConsole: true,
+        noDefaultColors: true,
+        fancyConsole: {
+          colors: true,
+          noNewLine: false,
+          clearPreviousLine: false,
+        },
+      },
+    );
+
+    triesCount++;
+  }
+
+  if (ffmpegProcess.exitCode !== 0) {
     logger.error("\n" + stderr);
 
     logger.error(
@@ -447,10 +473,6 @@ const encode = async (args: ArgsSchema) => {
     );
 
     await cleanExit(1);
-  }
-
-  if (forceKilled) {
-    return;
   }
 
   const queueIsDone = queue.getProcessedCount() === queue.getTotalCount();
@@ -464,7 +486,7 @@ const encode = async (args: ArgsSchema) => {
     },
   });
 
-  status.updateSecondPass(100);
+  status.updateSecondPass(100, triesCount);
 
   if (queueIsDone) {
     logger.info("All encodings done");

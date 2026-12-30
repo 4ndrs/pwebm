@@ -7,6 +7,7 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -210,6 +211,66 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
     expect(existsSync(join(home, "pwebm.sock"))).toBe(false);
 
     expectVideo("output.webm", "vp9");
+  }, 30_000);
+
+  test("stops retrying an unreachable WebM size limit", () => {
+    createInput();
+    const encoded = pwebm("-i", "input.mkv", "--size-limit", "0.001", "tiny.webm");
+    expect(encoded.status).toBe(1);
+    expect(encoded.stderr).toContain("Could not meet the 0.001 MiB size limit");
+    const retries = encoded.stderr.match(/Retrying with bitrate/g) ?? [];
+    expect(retries.length).toBeGreaterThan(0);
+    expect(retries.length).toBeLessThan(10);
+    expect(encoded.stderr).toContain(`after ${retries.length + 1} attempts.`);
+    expect(existsSync(join(home, "pwebm.sock"))).toBe(false);
+    expect(existsSync(join(home, "pwebm2pass-0.log"))).toBe(false);
+  }, 30_000);
+
+  test("checks the completed WebM when FFmpeg progress is redirected", () => {
+    createInput();
+    const encoded = pwebm(
+      "-i", "input.mkv", "-sl", "0.00000001", "tiny.webm",
+      "--extra-params", "-progress", "/dev/null",
+    );
+    expect(encoded.status).toBe(1);
+    expect(encoded.stderr).toContain("size limit after 1 attempt.");
+  }, 30_000);
+
+  test("does not retry at zero bitrate when the target rounds down to zero", () => {
+    createInput();
+    const encoded = pwebm("-i", "input.mkv", "-sl", "0.00000001", "tiny.webm");
+    expect(encoded.status).toBe(1);
+    expect(encoded.stderr).toContain("size limit after 1 attempt.");
+    expect(encoded.stderr).not.toContain("Retrying with bitrate");
+  }, 30_000);
+
+  test("stops when lowering the bitrate would repeat the previous target", () => {
+    createInput();
+    // A long requested duration gives a 1 bit/s target for the short clip.
+    const encoded = pwebm(
+      "-i", "input.mkv", "-to", "8000", "-sl", "0.001", "small.webm",
+    );
+    expect(encoded.status).toBe(1);
+    expect(encoded.stderr).toContain("size limit after 2 attempts.");
+    expect(encoded.stderr.match(/Retrying with bitrate/g)).toHaveLength(1);
+  }, 30_000);
+
+  test("retries an oversized WebM and produces a playable file within the limit", () => {
+    createInput();
+    const encoded = pwebm("-i", "input.mkv", "-crf", "10", "-sl", "0.01", "limited.webm");
+    expect(encoded.status, encoded.stderr).toBe(0);
+    expect(encoded.stderr).toContain("Retrying with bitrate");
+    expect(statSync(join(home, "limited.webm")).size).toBeLessThanOrEqual(0.01 * 1024 ** 2);
+    expectVideo("limited.webm", "vp9");
+  }, 30_000);
+
+  test("a zero CLI size limit disables a restrictive configured limit", () => {
+    createInput();
+    configure("sizeLimit = 0.001");
+    const encoded = pwebm("-i", "input.mkv", "-sl", "0", "unlimited.webm");
+    expect(encoded.status, encoded.stderr).toBe(0);
+    expect(encoded.stderr).not.toContain("Retrying with bitrate");
+    expectVideo("unlimited.webm", "vp9");
   }, 30_000);
 
   test("output seeking works without an explicit output filename", () => {

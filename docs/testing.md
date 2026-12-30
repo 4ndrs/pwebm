@@ -33,6 +33,9 @@ isolate the shared named pipe there.
   An output stop time should also work with a generated filename.
 - Normal shutdown should leave no socket or error output. On Bun 1.5.0,
   the socket test reproduces the spurious cleanup error in pwebm 1.0.0.
+- A size-limited WebM should retry and stay within the requested byte budget
+  when possible. An unreachable limit must fail within 10 attempts and clean
+  up the socket and pass log. A zero limit should bypass retries.
 - While the main instance waits on a FIFO, enqueue two requests from another
   directory. The last request reads the preceding WebM and writes to a relative
   video path. FFprobe verifies all three outputs in their expected directories.
@@ -53,6 +56,6 @@ the dependency ranges than the repository lockfile selects.
 
 Record the exact commit, platform and results in the PR. For queue changes,
 check that `-status` reports progress as the queue advances between requests.
-The suite covers processing order and output locations. Check size-limit
-retries, subtitle timing, extra stream mapping and Windows named pipes when
+The suite covers processing order and output locations. Check subtitle
+timing, extra stream mapping and Windows named pipes when
 relevant. Use isolated sessions and synthetic inputs.
