@@ -1,23 +1,21 @@
 import { EncodingError } from "./encoding-error";
-import { stageWebmOutput } from "./webm-output";
+import { createPassLogs, stageWebmOutput } from "./webm-output";
 import { queue } from "./queue";
 import { status } from "./status";
 import { logger } from "./logger";
 import { decideWebmRetry, probeWebmAudio } from "./webm-retry";
-import { CLI_NAME } from "./constants";
-import { accessSync, constants, statSync, unlinkSync } from "fs";
+import { accessSync, constants, statSync } from "fs";
 import { ArgsSchema } from "./schema/args";
 import { FFProbeSchema } from "./schema/ffprobe";
 import { ProgressSchema } from "./schema/ffmpeg";
 import { Subprocess as _Subprocess } from "bun";
-import { TEMP_PATH, NULL_DEVICE_PATH } from "./paths";
+import { NULL_DEVICE_PATH } from "./paths";
 
 import path from "path";
 
 type Subprocess = _Subprocess<"ignore", "pipe", "pipe">;
 
 let forceKilled = false;
-let passLogFile: string | undefined;
 let ffmpegProcess: Subprocess | undefined;
 
 function formatSize(bytes: number) {
@@ -37,7 +35,6 @@ const encode = async (args: ArgsSchema) => {
     await encodeRequest(args);
   } finally {
     ffmpegProcess = undefined;
-    removePassLogFile();
   }
 };
 
@@ -247,7 +244,7 @@ const encodeRequest = async (args: ArgsSchema) => {
     );
   }
 
-  passLogFile = path.join(TEMP_PATH, CLI_NAME + "2pass");
+  using passLogs = createPassLogs();
 
   const firstPassCmd = [
     ...cmd,
@@ -259,7 +256,7 @@ const encodeRequest = async (args: ArgsSchema) => {
     "-pass",
     "1",
     "-passlogfile",
-    passLogFile,
+    passLogs.prefix,
     ...extraParams,
     NULL_DEVICE_PATH,
     "-y",
@@ -275,7 +272,7 @@ const encodeRequest = async (args: ArgsSchema) => {
     "-pass",
     "2",
     "-passlogfile",
-    passLogFile,
+    passLogs.prefix,
     ...extraParams,
     output?.file ?? outFile,
     "-y",
@@ -522,33 +519,6 @@ const kill = async () => {
       clearPreviousLine: true,
     },
   });
-
-  removePassLogFile();
-};
-
-const removePassLogFile = () => {
-  if (!passLogFile) {
-    return;
-  }
-
-  const file = passLogFile + "-0.log";
-  passLogFile = undefined;
-
-  try {
-    logger.info("Deleting the pass log file: " + file);
-
-    unlinkSync(file);
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
-      return;
-    }
-
-    logger.error("Couldn't delete pass log file: " + file);
-
-    if (error instanceof Error) {
-      logger.error(error.message);
-    }
-  }
 };
 
 const generateRandomFilename = () =>

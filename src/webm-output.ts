@@ -11,9 +11,46 @@ import {
   type Stats,
 } from "node:fs";
 import path from "node:path";
+import { CLI_NAME } from "./constants";
+import { TEMP_PATH } from "./paths";
 import { EncodingError } from "./encoding-error";
 import { logger } from "./logger";
 import type { ArgsSchema } from "./schema/args";
+
+function temporaryDirectory(prefix: string) {
+  const directory = mkdtempSync(prefix);
+  const cleanup = () => {
+    try {
+      rmSync(directory, { recursive: true, force: true });
+    } catch (error) {
+      logger.error(`Could not remove temporary directory ${directory}: ${error}`);
+    }
+  };
+  // Signal handlers can terminate the process before the encode unwinds.
+  process.once("exit", cleanup);
+
+  return {
+    directory,
+    dispose() {
+      process.off("exit", cleanup);
+      cleanup();
+    },
+  };
+}
+
+// FFmpeg appends the output stream index to the prefix. Keep every pass
+// and retry in one private directory, regardless of stream order.
+export function createPassLogs() {
+  try {
+    const logs = temporaryDirectory(path.join(TEMP_PATH, CLI_NAME + "2pass-"));
+    return {
+      prefix: path.join(logs.directory, "pass"),
+      [Symbol.dispose]: logs.dispose,
+    };
+  } catch (error) {
+    throw new EncodingError(`Could not prepare FFmpeg pass logs: ${error}`);
+  }
+}
 
 // Return undefined for destinations that require direct FFmpeg output.
 export function stageWebmOutput(
@@ -68,17 +105,8 @@ export function stageWebmOutput(
     }
 
     // Use the same filesystem so a single rename publishes the completed file.
-    const directory = mkdtempSync(path.join(path.dirname(destination), ".pwebm-"));
-    const staged = path.join(directory, "output.webm");
-    const cleanup = () => {
-      try {
-        rmSync(directory, { recursive: true, force: true });
-      } catch (error) {
-        logger.error(`Could not remove temporary output in ${directory}: ${error}`);
-      }
-    };
-    // Signal handlers can terminate the process before the encode unwinds.
-    process.once("exit", cleanup);
+    const output = temporaryDirectory(path.join(path.dirname(destination), ".pwebm-"));
+    const staged = path.join(output.directory, "output.webm");
 
     return {
       file: staged,
@@ -100,10 +128,7 @@ export function stageWebmOutput(
         }
         logger.info(`Saved WebM to ${destination}`);
       },
-      [Symbol.dispose]() {
-        process.off("exit", cleanup);
-        cleanup();
-      },
+      [Symbol.dispose]: output.dispose,
     };
   } catch (error) {
     if (error instanceof EncodingError) throw error;

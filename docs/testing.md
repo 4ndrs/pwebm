@@ -78,7 +78,7 @@ It does not cover Windows shell shims, cancellation or the full Unix suite.
   the socket test reproduces the spurious cleanup error in pwebm 1.0.0.
 - A size-limited WebM should retry and stay within the requested byte budget
   when possible. An unreachable limit must fail within 10 attempts and clean
-  up the socket and pass log. A zero limit should bypass retries. Check that
+  up the socket and pass logs. A zero limit should bypass retries. Check that
   ordinary retries report a percentage and extreme overages show both sizes.
   A limit below one byte should read `less than 1 byte` in the warning.
 - With two seconds of 160×90 video and 128 kbit/s CBR Opus, a 0.05 MiB
@@ -87,7 +87,9 @@ It does not cover Windows shell shims, cancellation or the full Unix suite.
   overridden rates, VBR silence and two mapped copies of an Opus track.
   Disabled and unmapped audio should keep the silent retry target. Verify
   that an unlabeled audio filter can still produce Opus with `-an` and that
-  `-b:v:0 0` cannot override the calculated retry target.
+  `-b:v:0 0` cannot override the calculated retry target. With audio first,
+  check that retries leave no pass logs or temporary directories and preserve
+  an unrelated `pwebm2pass-0.log` in the same temporary directory.
 - Limits of 0.02 MiB, 32,400 bytes and 33,000 bytes should fail before
   retrying and preserve the previous output. Each of the 101 Opus packets
   contains 320 bytes and needs at least seven bytes of WebM framing,
