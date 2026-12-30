@@ -265,8 +265,8 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
 
   const subtitleTest = test.skipIf(!hasSubtitlesFilter());
 
-  function encodeSubtitleClip(file: string, args: readonly string[]) {
-    const result = pwebm(...args, file);
+  function encodeSubtitleClip(file: string, args: readonly string[], extra: readonly string[] = []) {
+    const result = pwebm(...args, file, ...extra);
     expect(result.status, result.stderr).toBe(0);
     const probe = run(
       "ffprobe", "-v", "error", "-show_entries", "format=duration:frame=pts_time,duration_time",
@@ -344,6 +344,36 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
       ]);
       expect(half.visible).toEqual(outputHalf.visible);
       expect(half.visible).toEqual(full.slice(25, 25 + half.frames.length));
+    }
+  }, 30_000);
+
+  subtitleTest("input seeking respects the last -copyts or -nocopyts option", () => {
+    writeFileSync(join(home, "cues.srt"), [
+      "1\n00:00:02,000 --> 00:00:03,000\nACTIVE",
+      "2\n00:00:04,000 --> 00:00:04,500\nLATER",
+    ].join("\n\n") + "\n");
+    const input = run(
+      "ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+      "color=black:size=320x180:rate=12:duration=6", "-i", "cues.srt",
+      "-c:v", "ffv1", "-c:s", "srt", "input.mkv",
+    );
+    expect(input.status, input.stderr).toBe(0);
+    const cut = ["-ss", "2.5", "-i", "input.mkv"];
+    const visible = Array.from({ length: 42 }, (_, i) => i < 6 || (i >= 18 && i < 24));
+    for (const [name, flags] of [
+      ["copy", ["-copyts"]],
+      ["zero", ["-nocopyts", "-copyts", "-start_at_zero"]],
+      ["reset", ["-copyts", "-nocopyts"]],
+    ] as const) {
+      const extra = ["--extra-params", ...flags];
+      const plain = encodeSubtitleClip(`${name}-plain.webm`, [...cut, "--no-subs"], extra);
+      for (const [source, subs] of [
+        ["embedded", ["-subs"]],
+        ["external", ["--subs-file", "cues.srt"]],
+      ] as const) {
+        const clip = encodeSubtitleClip(`${name}-${source}.webm`, [...cut, ...subs], extra);
+        expect(clip).toEqual({ ...plain, visible });
+      }
     }
   }, 30_000);
 

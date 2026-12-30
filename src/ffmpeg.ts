@@ -205,7 +205,9 @@ const encodeRequest = async (args: ArgsSchema) => {
 
     let subtitles = `subtitles=filename=${escapeSubtitleFilename(file)}`;
     const start = args.inputs.length === 1 && args.inputs[0].startTime;
-    if (start) {
+    // With -copyts, input seeking already leaves frames on the source clock.
+    const copyTimestamps = extraParams.lastIndexOf("-copyts") > extraParams.lastIndexOf("-nocopyts");
+    if (start && !copyTimestamps) {
       const us = seekMicroseconds(start);
       if (Number.isSafeInteger(us) && us > 0) {
         const input = metadata?.[0] ?? probeLocalSubtitleInput(args);
