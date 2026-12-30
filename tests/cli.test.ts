@@ -734,6 +734,34 @@ exec "$REAL_FFMPEG" "$@"
     expectOpusOutput(0.05);
   }, 30_000);
 
+  test("capped retries override a stream-specific video bitrate", () => {
+    createAudioInput();
+    const encoded = pwebm(
+      "-i", "audio.mkv", "-crf", "10", "-sl", "0.05", "audio.webm",
+      "-ep", "-c:a", "libopus", "-b:a", "128k", "-vbr", "off", "-b:v:0", "0",
+    );
+    expect(encoded.status, encoded.stderr).toBe(0);
+    expect(encoded.stderr).toContain("Retrying with bitrate");
+    expectOpusOutput(0.05);
+  }, 30_000);
+
+  test("an unlabeled audio filter can emit Opus even with -an", () => {
+    createAudioInput();
+    for (const options of [[], ["-an"]]) {
+      const encoded = pwebm(
+        "-i", "audio.mkv", "-crf", "10", "-sl", "0.05", "audio.webm",
+        "-ep", ...options, "-filter_complex", "[0:a]anull", "-b:a", "128k", "-vbr", "off",
+      );
+      expect(encoded.status, encoded.stderr).toBe(0);
+      expect(encoded.stderr).toContain("Retrying with bitrate");
+      expect(statSync(join(home, "audio.webm")).size).toBeLessThanOrEqual(0.05 * 1024 ** 2);
+      expect(probeStreams("audio.webm")).toEqual([
+        { codec_name: "opus", nb_read_frames: expect.stringMatching(/^10[01]$/) },
+        { codec_name: "vp9", nb_read_frames: "24" },
+      ]);
+    }
+  }, 30_000);
+
   test("a later attempt can reveal more audio after an early stop", () => {
     createAudioInput();
     // Reproduce a progress kill at 1.2 seconds without racing the encoder.
@@ -769,21 +797,25 @@ exec "$REAL_FFMPEG" "$@"
     expectOpusOutput(0.045);
   }, 30_000);
 
-  test("audio alone exceeding the limit preserves the previous WebM", () => {
-    createAudioInput();
-    const destination = join(home, "audio.webm");
-    writeFileSync(destination, "previous output");
-    const encoded = pwebm(
-      "-i", "audio.mkv", "-sl", "0.02", "audio.webm",
-      "-ep", "-c:a", "libopus", "-b:a", "128k", "-vbr", "off",
-    );
-    expect(encoded.status).toBe(1);
-    expect(encoded.stderr).toContain("after 1 attempt.");
-    expect(encoded.stderr).toContain("Lower the audio bitrate");
-    expect(encoded.stderr).not.toContain("Retrying with bitrate");
-    expect(readFileSync(destination, "utf8")).toBe("previous output");
-    expect(readdirSync(home).some(name => name.startsWith(".pwebm-"))).toBe(false);
-  }, 30_000);
+  // The fixture has 32,320 bytes of Opus payload. Even 80 more bytes
+  // cannot hold the WebM block headers for its 101 audio packets.
+  for (const limit of ["0.02", String(32_400 / 1024 ** 2)]) {
+    test(`insufficient space for muxed audio preserves the previous WebM at ${limit} MiB`, () => {
+      createAudioInput();
+      const destination = join(home, "audio.webm");
+      writeFileSync(destination, "previous output");
+      const encoded = pwebm(
+        "-i", "audio.mkv", "-sl", limit, "audio.webm",
+        "-ep", "-c:a", "libopus", "-b:a", "128k", "-vbr", "off",
+      );
+      expect(encoded.status).toBe(1);
+      expect(encoded.stderr).toContain("after 1 attempt.");
+      expect(encoded.stderr).toContain("Lower the audio bitrate");
+      expect(encoded.stderr).not.toContain("Retrying with bitrate");
+      expect(readFileSync(destination, "utf8")).toBe("previous output");
+      expect(readdirSync(home).some(name => name.startsWith(".pwebm-"))).toBe(false);
+    }, 30_000);
+  }
 
   test("retries use the effective audio rate, including implicit Opus defaults", () => {
     createAudioInput();
