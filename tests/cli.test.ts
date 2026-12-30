@@ -150,11 +150,12 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
 
   test("status includes newly queued requests before the active pass advances", async () => {
     // Hold FFmpeg at the first pass without relying on encoding speed.
+    const terminal = join(home, "terminal");
     const fifo = run("mkfifo", "input.fifo");
     expect(fifo.status, fifo.stderr).toBe(0);
     const main = Bun.spawn(
       [process.execPath, cli, "-i", "input.fifo", "-to", "1", "output.webm"],
-      { ...sandbox(), stdout: "ignore", stderr: "ignore" },
+      { ...sandbox(), stdout: Bun.file(terminal), stderr: "ignore" },
     );
 
     await withQueue(main, async () => {
@@ -167,20 +168,79 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
         tries: 1,
       });
 
-      const queued = pwebm("-i", "input.fifo", "-to", "1", "next.webm");
-      expect(queued.status, queued.stderr).toBe(0);
-      const updated = pwebm("-status");
-      expect(updated.status, updated.stderr).toBe(0);
-      expect(JSON.parse(updated.stdout)).toEqual({
-        ...JSON.parse(status.stdout),
-        total: 2,
-      });
+      for (const total of [2, 3]) {
+        const queued = pwebm("-i", "input.fifo", "-to", "1", `next-${total}.webm`);
+        expect(queued.status, queued.stderr).toBe(0);
+        const updated = pwebm("-status");
+        expect(updated.status, updated.stderr).toBe(0);
+        expect(JSON.parse(updated.stdout)).toEqual({ ...JSON.parse(status.stdout), total });
+        expect(Bun.stripANSI(readFileSync(terminal, "utf8"))).toEndWith(
+          `\rEncoding 1 of ${total}: Processing the first pass`,
+        );
+      }
+      const log = readFileSync(join(home, ".config", "pwebm", "pwebm.log"), "utf8");
+      expect(log.match(/Processing the first pass/g)).toHaveLength(1);
 
       const stop = pwebm("-kill");
       expect(stop.status, stop.stderr).toBe(0);
       expect(await main.exited).toBe(0);
       expect(existsSync(join(home, "output.webm"))).toBe(false);
       expect(readdirSync(home).filter((file) => file.startsWith(".pwebm-"))).toEqual([]);
+    });
+  }, 30_000);
+
+  test("a queue refresh keeps the displayed percentage and retry attempt", async () => {
+    createInput();
+    const terminal = join(home, "terminal");
+    // Pause the second attempt at a known percentage before running FFmpeg.
+    writeFileSync(join(home, "ffmpeg"), `#!/bin/sh
+set -eu
+case " $* " in
+  *" -pass 2 "*)
+    if [ -f attempted ] && [ ! -f release ]; then
+      printf 'total_size=1024\\nout_time_us=500000\\nprogress=continue\\n'
+      while [ ! -f release ]; do
+        [ -d "$HOME" ] && kill -0 "$PPID" || exit 1
+        sleep 0.02
+      done
+    fi
+    touch attempted
+    ;;
+esac
+exec "$REAL_FFMPEG" "$@"
+`, { mode: 0o700 });
+    const { cwd, env } = sandbox();
+    const main = Bun.spawn(
+      [process.execPath, cli, "-i", "input.mkv", "-crf", "10", "-sl", "0.01", "limited.webm"],
+      {
+        cwd, stdout: Bun.file(terminal), stderr: "pipe",
+        env: { ...env, PATH: `${home}:${env.PATH}`, REAL_FFMPEG: Bun.which("ffmpeg")! },
+      },
+    );
+    const errors = new Response(main.stderr).text();
+    const display = () => Bun.stripANSI(readFileSync(terminal, "utf8"));
+    await withQueue(main, async () => {
+      try {
+        const deadline = Date.now() + 5_000;
+        while (!display().endsWith("Encoding 1 of 1: 50% (try 2)")) {
+          if (main.exitCode !== null || Date.now() >= deadline) {
+            throw new Error(`Retry did not reach 50%: ${display()}`);
+          }
+          await Bun.sleep(10);
+        }
+        const queued = pwebm("-i", "missing.mkv", "missing.webm");
+        expect(queued.status, queued.stderr).toBe(0);
+        expect(display()).toEndWith("\rEncoding 1 of 2: 50% (try 2)");
+        expect(JSON.parse(pwebm("-status").stdout)).toEqual({
+          stage: "SECOND-PASS", tries: 2, percentage: 50, current: 1, total: 2,
+        });
+      } finally {
+        writeFileSync(join(home, "release"), "");
+      }
+      expect(await main.exited).toBe(1);
+      expect(display()).toEndWith("Encoding 1 of 2: 100%\n");
+      expect(display()).not.toContain("missing.mkv");
+      expect(Bun.stripANSI(await errors)).toMatch(/Encoding 2 of 2: .*missing.mkv/);
     });
   }, 30_000);
 

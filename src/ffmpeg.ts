@@ -124,17 +124,7 @@ const encodeRequest = async (args: ArgsSchema) => {
       "-y",
     ];
 
-    logger.info(
-      queue.getStatus() + ": " + "{BLUE}Processing the single pass{/BLUE}",
-      {
-        logToConsole: true,
-        fancyConsole: {
-          colors: true,
-          noNewLine: true,
-          clearPreviousLine: true,
-        },
-      },
-    );
+    queue.showProgress("Processing the single pass");
 
     status.updateSinglePass();
 
@@ -149,17 +139,7 @@ const encodeRequest = async (args: ArgsSchema) => {
 
       if (Number.isFinite(newProgressPercentage) && newProgressPercentage !== previousProgressPercentage) {
         // only log unique percentage progress
-        logger.info(
-          `${queue.getStatus()}: {BLUE}${newProgressPercentage}%{/BLUE}`,
-          {
-            logToConsole: true,
-            fancyConsole: {
-              colors: true,
-              noNewLine: true,
-              clearPreviousLine: true,
-            },
-          },
-        );
+        queue.showProgress(`${newProgressPercentage}%`);
 
         status.updateSinglePass(newProgressPercentage);
 
@@ -291,17 +271,7 @@ const encodeRequest = async (args: ArgsSchema) => {
   let triesCount = 1;
 
   while (true) {
-    logger.info(
-      `${queue.getStatus()}: {BLUE}Processing the first pass${triesCount > 1 ? ` {YELLOW}(try ${triesCount}){/YELLOW}` : ""}{/BLUE}`,
-      {
-        logToConsole: true,
-        fancyConsole: {
-          colors: true,
-          noNewLine: true,
-          clearPreviousLine: true,
-        },
-      },
-    );
+    queue.showProgress("Processing the first pass", triesCount);
 
     status.updateFirstPass(triesCount);
 
@@ -313,17 +283,7 @@ const encodeRequest = async (args: ArgsSchema) => {
       return;
     }
 
-    logger.info(
-      `${queue.getStatus()}: {BLUE}Processing the second pass${triesCount > 1 ? ` {YELLOW}(try ${triesCount}){/YELLOW}` : ""}{/BLUE}`,
-      {
-        logToConsole: true,
-        fancyConsole: {
-          colors: true,
-          noNewLine: true,
-          clearPreviousLine: true,
-        },
-      },
-    );
+    queue.showProgress("Processing the second pass", triesCount);
 
     status.updateSecondPass(undefined, triesCount);
 
@@ -338,17 +298,7 @@ const encodeRequest = async (args: ArgsSchema) => {
 
       if (Number.isFinite(newProgressPercentage) && newProgressPercentage !== previousProgressPercentage) {
         // only log unique percentage progress
-        logger.info(
-          `${queue.getStatus()}: {BLUE}${newProgressPercentage}%${triesCount > 1 ? ` {YELLOW}(try ${triesCount}){/YELLOW}` : ""}{/BLUE}`,
-          {
-            logToConsole: true,
-            fancyConsole: {
-              colors: true,
-              noNewLine: true,
-              clearPreviousLine: true,
-            },
-          },
-        );
+        queue.showProgress(`${newProgressPercentage}%`, triesCount);
 
         status.updateSecondPass(newProgressPercentage, triesCount);
 
