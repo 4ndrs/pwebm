@@ -27,6 +27,7 @@ const RECOGNIZED_ARGS = [
   "-crf",
   "-cpu-used",
   "-subs",
+  "--no-subs",
   "-sl",
   "--size-limit",
   "-ep",
@@ -66,6 +67,8 @@ Options:
   -subs                      Burn the subtitles onto the output file; this flag will automatically use
                              the subtitles found in the first input file, to use a different file use
                              the -vf flag with the subtitles filter directly
+  --no-subs                  Disable subtitle burning for this request, even with subs = true
+                             The last of -subs and --no-subs wins
   -sl, --size-limit <limit>  The size limit of the output file in MiB, use 0 for no limit (default is ${config.sizeLimit})
                              WebM encoding stops after at most ${MAX_WEBM_ATTEMPTS} attempts, including the initial encode
   --video-path <path>        The video path where the video files are stored (default is ${config.videoPath})
@@ -264,8 +267,8 @@ for (let index = 0; index < argv.length; index++) {
     continue;
   }
 
-  if (arg === "-subs") {
-    rawArgs.subs = true;
+  if (arg === "-subs" || arg === "--no-subs") {
+    rawArgs.subs = arg === "-subs";
 
     continue;
   }
