@@ -57,7 +57,7 @@ The script has different arguments that can be used to customize the encoding pr
 |-h, --help| Show help message and exit|
 |-v, --version| Show version and exit|
 |-kill| Terminate the running pwebm instance, if there is any|
-|-status| Show the current status of the encoding process|
+|-status| Print JSON status. During encoding, `current` is the active request number and `total` includes all requests accepted so far, even between FFmpeg progress updates.|
 |-i| The input file to encode|
 |-ss| The start time of the segment to encode|
 |-to| The end time of the segment to encode|

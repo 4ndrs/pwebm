@@ -27,8 +27,9 @@ isolate the shared named pipe there.
   FFprobe checks the output codec and frame count. A configured VP8 encoder
   should take effect, and a CLI override should win while keeping the
   configured output directory.
-- With FFmpeg waiting for input on a private FIFO, a second CLI invocation
-  should report the first pass through `-status` and stop it through `-kill`.
+- With FFmpeg waiting for input on a private FIFO, enqueue another request.
+  `-status` should immediately report request 1 of 2 in the same first pass
+  and attempt. `-kill` should stop the queue with the second request pending.
   An output stop time should also work with a generated filename.
 - Normal shutdown should leave no socket or error output. On Bun 1.5.0,
   the socket test reproduces the spurious cleanup error in pwebm 1.0.0.

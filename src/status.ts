@@ -1,53 +1,28 @@
 import { queue } from "./queue";
-import { StatusSchema } from "./schema/status";
+import type { PassProgress, StatusSchema } from "./schema/status";
 
-type Stage = StatusSchema["stage"];
-
-let store: StatusSchema = {
-  stage: "IDLE",
-};
-
-const update = (stage: Stage, percentage?: number, tries = 1) => {
-  const baseStore = {
-    total: queue.getTotalCount(),
-    current: queue.getProcessedCount(),
-  };
-
-  switch (stage) {
-    case "IDLE":
-      store = { stage };
-      break;
-    case "SINGLE-PASS":
-      store = {
-        ...baseStore,
-        stage,
-        percentage,
-      };
-      break;
-    case "FIRST-PASS":
-      store = {
-        ...baseStore,
-        stage,
-        tries,
-      };
-      break;
-    case "SECOND-PASS":
-      store = {
-        ...baseStore,
-        stage,
-        tries,
-        percentage,
-      };
-      break;
-  }
-};
+let progress: PassProgress | undefined;
 
 export const status = {
-  getStatus: () => ({ ...store }),
-  updateFirstPass: (percentage?: number, tries?: number) =>
-    update("FIRST-PASS", percentage, tries),
-  updateSinglePass: (percentage?: number) =>
-    update("SINGLE-PASS", percentage, undefined),
-  updateSecondPass: (percentage?: number, tries?: number) =>
-    update("SECOND-PASS", percentage, tries),
+  getStatus(): StatusSchema {
+    if (!progress) {
+      return { stage: "IDLE" };
+    }
+
+    // Requests can arrive between FFmpeg progress updates.
+    return {
+      ...progress,
+      total: queue.getTotalCount(),
+      current: queue.getProcessedCount(),
+    };
+  },
+  updateFirstPass(tries = 1) {
+    progress = { stage: "FIRST-PASS", tries };
+  },
+  updateSinglePass(percentage?: number) {
+    progress = { stage: "SINGLE-PASS", percentage };
+  },
+  updateSecondPass(percentage?: number, tries = 1) {
+    progress = { stage: "SECOND-PASS", tries, percentage };
+  },
 };

@@ -48,7 +48,7 @@ Options:
   -h, --help                 Show this help message
   -v, --version              Show version information
   -kill                      Terminate the running ${CLI_NAME} instance, if there is any
-  -status                    Show the current status
+  -status                    Show JSON status with the current request and queue total while encoding
   -i <input>                 The input file to encode
   -ss <start_time>           The start time (same as ffmpeg's -ss)
   -to <stop_time>            The stop time (same as ffmpeg's -to)
