@@ -1,16 +1,15 @@
-## 0.1.0
-- [x] (pwebm-helper) add a keybinding to show the status of the encoding on the mpv window
-- [x] no log file flag
-- [ ] add no log file flag to the docs
-- [x] when erroring out encoding an item, just log the error and move on to the next item (save the exit code)
-- [ ] update the status on the terminal right away when adding a new item to the queue
-- [ ] rename tries prop in status to try
-- [ ] document status in the readme
-- [ ] pass file to select in the -subs option
-- [ ] pass false to -subs to disable subtitles (if enabled in the config)
+# Development ideas
 
-### Might be nice to have
-- [x] limit the number of WebM encoding attempts
-- [ ] percentage bitrate offset when retrying a conversion with new calcs
-- [ ] handle no duration case, maybe adding an additional crf mode instead of bitrate calcs
-- [ ] multiple encodings at the same time
+[GitHub Issues](https://github.com/4ndrs/pwebm/issues) tracks planned work and bugs. These ideas are open for discussion.
+
+## Queue and progress
+
+- Refresh the live terminal count as soon as a request joins the queue. `-status` already reports the new total immediately.
+- Consider a clearer name for `tries` while keeping existing JSON consumers compatible.
+- Explore parallel encodes with independent pass logs, progress and cancellation.
+
+## Encoding
+
+- Select a subtitle file directly and support turning off a configured `subs = true` for one request.
+- Handle inputs without a known duration during progress reporting and size-limited retries.
+- Evaluate a bitrate safety margin to reduce repeated attempts near the size limit.
