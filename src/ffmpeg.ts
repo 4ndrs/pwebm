@@ -60,9 +60,11 @@ const encodeRequest = async (args: ArgsSchema) => {
   const vf = args.vf ? ["-vf", args.vf] : [];
   const extraParams = args.extraParams || [];
 
-  const encoder = args.extraParams?.includes("-c:v")
-    ? args.extraParams[args.extraParams.lastIndexOf("-c:v") + 1]
-    : args.encoder;
+  const override = extraParams.lastIndexOf("-c:v");
+  const encoder = override === -1 ? args.encoder : extraParams[override + 1];
+  if (!encoder) {
+    throw new EncodingError("Missing video encoder after -c:v");
+  }
 
   const isWebmEncoder = encoder.includes("libvpx");
 
@@ -641,7 +643,8 @@ const getInputMetadata = ({ inputs, cwd }: ArgsSchema) => {
       ], { cwd });
 
       if (!ffprobeProcess.success) {
-        throw new Error("Error reading the file " + file);
+        const reason = ffprobeProcess.stderr.toString().trim();
+        throw new Error(reason || "Error reading the file " + file);
       }
 
       const parsedOutput = FFProbeSchema.safeParse(

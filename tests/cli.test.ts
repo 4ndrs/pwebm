@@ -217,6 +217,7 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
         ["-i", "missing.mkv", "missing.webm"],
         ["-i", "input.mkv", "-vf", "no_such_filter", "invalid.webm"],
         ["-i", "input.mkv", "-sl", "0.00000001", "tiny.webm"],
+        ["-i", "input.mkv", "--extra-params", "-c:v"],
         ["-i", "input.mkv", "last.webm"],
       ]) {
         const queued = pwebm(...args);
@@ -229,12 +230,14 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
       expectVideo("first.mkv", "ffv1");
       expectVideo("last.webm", "vp9");
       const stderr = await errors;
-      expect(stderr).toContain("Encoding 2 of 5");
+      expect(stderr).toContain("Encoding 2 of 6");
       expect(stderr).toContain("missing.mkv");
-      expect(stderr).toContain("Encoding 3 of 5");
+      expect(stderr).toContain("Encoding 3 of 6");
       expect(stderr).toContain("no_such_filter");
-      expect(stderr).toContain("Encoding 4 of 5");
+      expect(stderr).toContain("Encoding 4 of 6");
       expect(stderr).toContain("Could not meet");
+      expect(stderr).toContain("Encoding 5 of 6");
+      expect(stderr).toContain("-c:v");
       expect(existsSync(join(home, "pwebm.sock"))).toBe(false);
       expect(existsSync(join(home, "pwebm2pass-0.log"))).toBe(false);
     });
