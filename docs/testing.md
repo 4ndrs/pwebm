@@ -35,7 +35,9 @@ isolate the shared named pipe there.
   the socket test reproduces the spurious cleanup error in pwebm 1.0.0.
 - A size-limited WebM should retry and stay within the requested byte budget
   when possible. An unreachable limit must fail within 10 attempts and clean
-  up the socket and pass log. A zero limit should bypass retries.
+  up the socket and pass log. A zero limit should bypass retries. Check that
+  ordinary retries report a percentage and extreme overages show both sizes.
+  A limit below one byte should read `less than 1 byte` in the warning.
 - Failed or cancelled local WebM requests should leave the destination
   unchanged and remove temporary output. Verify that a successful retry
   replaces the previous file and that an input cannot replace itself.

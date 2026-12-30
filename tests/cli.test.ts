@@ -314,6 +314,7 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
     const encoded = pwebm("-i", "input.mkv", "--size-limit", "0.001", "tiny.webm");
     expect(encoded.status).toBe(1);
     expect(encoded.stderr).toContain("Could not meet the 0.001 MiB size limit");
+    expect(encoded.stderr).toMatch(/\(bitrate \d+\.\d+K\)/);
     const retries = encoded.stderr.match(/Retrying with bitrate/g) ?? [];
     expect(retries.length).toBeGreaterThan(0);
     expect(retries.length).toBeLessThan(10);
@@ -337,6 +338,10 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
     createInput();
     const encoded = pwebm("-i", "input.mkv", "-sl", "0.00000001", "tiny.webm");
     expect(encoded.status).toBe(1);
+    expect(Bun.stripANSI(encoded.stderr)).toMatch(
+      /Encoding 1 of 1: Output reached \d+(?:\.\d+)? KiB, exceeding a limit of less than 1 byte \(CRF 24\)/,
+    );
+    expect(encoded.stderr).not.toContain("%");
     expect(encoded.stderr).toContain("size limit after 1 attempt.");
     expect(encoded.stderr).not.toContain("Retrying with bitrate");
   }, 30_000);
@@ -356,6 +361,9 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
     createInput();
     const encoded = pwebm("-i", "input.mkv", "-crf", "10", "-sl", "0.01", "limited.webm");
     expect(encoded.status, encoded.stderr).toBe(0);
+    expect(Bun.stripANSI(encoded.stderr)).toMatch(
+      /Encoding 1 of 1: Output exceeds the limit by \d+(?:\.\d+)?% \(CRF 10\)/,
+    );
     expect(encoded.stderr).toContain("Retrying with bitrate");
     expect(statSync(join(home, "limited.webm")).size).toBeLessThanOrEqual(0.01 * 1024 ** 2);
     expectVideo("limited.webm", "vp9");
