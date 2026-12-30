@@ -209,8 +209,9 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
     expect(fifo.status, fifo.stderr).toBe(0);
     const main = Bun.spawn(
       [process.execPath, cli, "-i", "input.fifo", "-to", "1", "-c:v", "ffv1", "first.mkv"],
-      { ...sandbox(), stdout: "ignore", stderr: "pipe" },
+      { ...sandbox(), stdout: "pipe", stderr: "pipe" },
     );
+    const progress = new Response(main.stdout).text();
     const errors = new Response(main.stderr).text();
     await withQueue(main, async () => {
       for (const args of [
@@ -229,6 +230,9 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
       expect(await main.exited).toBe(1);
       expectVideo("first.mkv", "ffv1");
       expectVideo("last.webm", "vp9");
+      const stdout = Bun.stripANSI(await progress);
+      expect(stdout).toContain("Encoding 1 of 6: 100%\n");
+      expect(stdout).toContain("Encoding 3 of 6: Processing the first pass\n");
       const stderr = await errors;
       expect(stderr).toContain("Encoding 2 of 6");
       expect(stderr).toContain("missing.mkv");

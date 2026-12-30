@@ -121,14 +121,17 @@ const log = (message: Message, level: Level, options?: Options) => {
   writeToFile(message, level);
 };
 
-const print = (
-  message: string,
-  output: "stdout" | "stderr",
-  skipNewLine?: boolean,
-) => {
-  const newLine = skipNewLine ? "" : "\n";
+type ConsoleStream = "stdout" | "stderr";
+let openLineStream: ConsoleStream | undefined;
 
-  process[output].write(message + newLine);
+const print = (message: string, output: ConsoleStream, skipNewLine?: boolean) => {
+  // Finish progress on its original stream unless the next update replaces it.
+  if (openLineStream && !message.startsWith(CLEAR_LINE)) {
+    process[openLineStream].write("\n");
+  }
+
+  process[output].write(skipNewLine ? message : message + "\n");
+  openLineStream = skipNewLine ? output : undefined;
 };
 
 export const logger: {
