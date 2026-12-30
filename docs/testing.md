@@ -2,7 +2,8 @@
 
 On Linux or macOS, install Bun and put `ffmpeg` and `ffprobe` on PATH.
 The status test uses the Unix `mkfifo` utility.
-The FFmpeg build needs the test source filter, FFV1, MJPEG, libvpx and libvpx-vp9.
+The FFmpeg build needs the test source filter, FFV1, MJPEG, libvpx,
+libvpx-vp9, the sine filter, PCM s16le and libopus.
 The subtitle timing tests run when the subtitles filter (libass) is available.
 They also use the MPEG-4 video and mov_text encoders for MP4 fixtures.
 CI uses Bun 1.5.0. Run these commands from the repository root.
@@ -80,6 +81,13 @@ It does not cover Windows shell shims, cancellation or the full Unix suite.
   up the socket and pass log. A zero limit should bypass retries. Check that
   ordinary retries report a percentage and extreme overages show both sizes.
   A limit below one byte should read `less than 1 byte` in the warning.
+- With two seconds of 160×90 video and 128 kbit/s CBR Opus, a 0.05 MiB
+  limit should succeed in at most five attempts. The original policy exhausted
+  ten on this fixture. Check decoded frames and final bytes for implicit and
+  overridden rates, VBR silence and two mapped copies of an Opus track.
+  Disabled and unmapped audio should keep the silent retry target. A 0.02 MiB
+  limit with the same CBR audio should fail before retrying and preserve the
+  previous output.
 - Failed or cancelled local WebM requests should leave the destination
   unchanged and remove temporary output. Verify that a successful retry
   replaces the previous file and that an input cannot replace itself.

@@ -3,7 +3,7 @@ import { stageWebmOutput } from "./webm-output";
 import { queue } from "./queue";
 import { status } from "./status";
 import { logger } from "./logger";
-import { decideWebmRetry } from "./webm-retry";
+import { decideWebmRetry, webmAudioBytes } from "./webm-retry";
 import { CLI_NAME } from "./constants";
 import { accessSync, constants, statSync, unlinkSync } from "fs";
 import { ArgsSchema } from "./schema/args";
@@ -332,12 +332,17 @@ const encodeRequest = async (args: ArgsSchema) => {
 
     // Progress reports can be incomplete or redirected by --extra-params.
     const outputBytes = oversizedBytes || (output && limitInBytes > 0 ? output.size : 0);
+    const audioBytes = triesCount === 1 && output && duration !== undefined &&
+      outputBytes > limitInBytes && !noAudio.length && !extraParams.includes("-an")
+      ? webmAudioBytes(output.file)
+      : 0;
     const decision = decideWebmRetry({
       attempt: triesCount,
       bitrate,
       duration,
       limitInBytes,
       outputBytes,
+      audioBytes,
     });
     if (decision.action === "accept") {
       break;
@@ -369,7 +374,9 @@ const encodeRequest = async (args: ArgsSchema) => {
         `Could not meet the ${args.sizeLimit} MiB size limit after ${triesCount} ${triesCount === 1 ? "attempt" : "attempts"}. ` +
           (duration === undefined
             ? "Cannot calculate a retry bitrate without a known duration. Set -to after the inputs, increase the limit or use --size-limit 0 to disable it."
-            : "Increase the limit or use --size-limit 0 to disable it."),
+            : audioBytes > 0
+              ? "Output audio leaves no usable video bitrate. Lower the audio bitrate, increase the limit or use --size-limit 0 to disable it."
+              : "Increase the limit or use --size-limit 0 to disable it."),
       );
     }
 

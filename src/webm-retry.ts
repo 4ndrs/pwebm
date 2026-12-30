@@ -6,6 +6,7 @@ type WebmAttempt = {
   duration: number | undefined;
   limitInBytes: number;
   outputBytes: number;
+  audioBytes: number;
 };
 
 type WebmDecision =
@@ -19,6 +20,7 @@ export function decideWebmRetry({
   duration,
   limitInBytes,
   outputBytes,
+  audioBytes,
 }: WebmAttempt): WebmDecision {
   if (outputBytes === 0 || limitInBytes === 0 || outputBytes <= limitInBytes) {
     return { action: "accept" };
@@ -31,7 +33,7 @@ export function decideWebmRetry({
 
   const nextBitrate =
     attempt === 1
-      ? Math.floor((limitInBytes / duration) * 8)
+      ? Math.floor(((limitInBytes - audioBytes) / duration) * 8)
       : bitrate - Math.floor((Math.max(offsetPercentage, 0.02) / 100) * bitrate);
 
   if (
@@ -44,4 +46,26 @@ export function decideWebmRetry({
   }
 
   return { action: "retry", offsetPercentage, nextBitrate };
+}
+
+// Count muxed audio once, after FFmpeg has resolved stream maps and overrides.
+// A packet cap or an interrupted encode can only give us a lower bound.
+export function webmAudioBytes(file: string): number {
+  try {
+    const probe = Bun.spawnSync([
+      "ffprobe", "-v", "error", "-f", "matroska", "-select_streams", "a",
+      "-read_intervals", "%+#8192", "-show_entries", "packet=size",
+      "-of", "default=nw=1", file,
+    ], { timeout: 2000, maxBuffer: 256 * 1024 });
+    if (!probe.success) return 0;
+
+    let bytes = 0;
+    for (const match of probe.stdout.toString().matchAll(/^size=(\d+)$/gm)) {
+      bytes += Number(match[1]);
+    }
+    return bytes;
+  } catch {
+    // A missing or unreadable sample leaves the original retry policy in place.
+    return 0;
+  }
 }
