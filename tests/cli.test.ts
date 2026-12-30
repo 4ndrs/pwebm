@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readlinkSync,
   readdirSync,
   rmSync,
   statSync,
@@ -471,6 +472,30 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
     const encoded = pwebm("-i", "input.mjpg", "output.webm");
     expect(encoded.status, encoded.stderr).toBe(0);
     expectVideo("output.webm", "vp9");
+  }, 30_000);
+
+  test.each(["", "file:"])("rejects a trailing slash on %smissing output", (prefix) => {
+    createInput();
+    const encoded = pwebm("-i", "input.mkv", prefix + "missing.webm/");
+    expect(encoded.status).toBe(1);
+    expect(existsSync(join(home, "missing.webm"))).toBe(false);
+  }, 30_000);
+
+  test.each(["", "file:"])("preserves a dangling link at %slink/", (prefix) => {
+    createInput();
+    const link = join(home, "link");
+    symlinkSync("nonexistent.webm", link);
+    const encoded = pwebm("-i", "input.mkv", prefix + "link/");
+    expect(encoded.status).toBe(1);
+    expect(readlinkSync(link)).toBe("nonexistent.webm");
+    expect(existsSync(join(home, "nonexistent.webm"))).toBe(false);
+  }, 30_000);
+
+  test("a trailing backslash is part of a Unix output filename", () => {
+    createInput();
+    const encoded = pwebm("-i", "input.mkv", "file:clip.webm\\");
+    expect(encoded.status, encoded.stderr).toBe(0);
+    expectVideo("clip.webm\\", "vp9");
   }, 30_000);
 
   test("a file: retry verifies the complete WebM with redirected progress", () => {

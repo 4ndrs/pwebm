@@ -45,6 +45,10 @@ export function stageWebmOutput(
     }
 
     const requested = fromCwd(fileProtocol ? file.slice(5) : file);
+    // basename would strip a directory separator and allow replacing a dangling link.
+    if (requested.endsWith("/") || requested.endsWith(path.sep)) {
+      throw new EncodingError(`Expected an output filename, got a directory path: ${file}`);
+    }
     const entry = lstatSync(requested, { throwIfNoEntry: false });
     const destination = entry
       ? realpathSync.native(requested)
