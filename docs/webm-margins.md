@@ -1,9 +1,15 @@
-# WebM retry margins (#42)
+# WebM retry margins
 
-**Keep the current default for now and test a 5% reserve on a broader
-sample.** It recovered both cases that 10% recovered and saved 17 attempts
-across 24 requests. The larger reserve saved another 11 attempts, all on
-silent clips in aggregate, with a larger worst SSIM drop (0.001663 versus
+See the [audio-aware follow-up](#audio-aware-retries-51) for the comparison
+with output audio budgeting.
+
+## Original study (#42)
+
+The original study recommended keeping the default and testing a 5% reserve
+on a broader sample. The 5% reserve recovered both cases that 10% recovered
+and saved 17 attempts across 24 requests. The larger reserve saved another
+11 attempts, all on silent clips in aggregate, with a larger worst SSIM
+drop (0.001663 versus
 0.000786). Both reserves took 79 attempts with audio, down from 86.
 
 | Reserve | Successes | Failures | Attempts | Elapsed (s) | Mean budget used | Mean SSIM |
@@ -27,7 +33,9 @@ other audio rates and default CPU-used 0 before changing policy.
 
 ## Reproduce the comparison
 
-On macOS or Linux, install Bun and put FFmpeg and FFprobe on PATH. The
+On macOS or Linux, install Bun, Git and tar and put FFmpeg and FFprobe on PATH.
+Use a full Git checkout or ensure that the baseline commit for the selected
+study is available locally. A shallow clone may need `git fetch --unshallow`. The
 [benchmark](../benchmarks/webm-margins.ts) needs testsrc2, sine, FFV1, PCM,
 libvpx-vp9, libopus and the SSIM filter. Run from the repository root.
 
@@ -36,8 +44,9 @@ bun install --frozen-lockfile --ignore-scripts
 bun benchmarks/webm-margins.ts > margins.csv
 ```
 
-The baseline runs the checkout's CLI. For each candidate the script copies
-the CLI into a private directory and changes only the first retry target to
+The default run extracts the original CLI at `8f69d8e` with `git archive`.
+For each reserve the script changes only the first retry target in a
+private copy to
 `floor(limit_bytes / duration_seconds × 8 × (1 − margin))` bits/s. It checks
 that the baseline expression still matches. All three use the same file
 limit, subsequent overage corrections and ten-attempt cap. The script runs
@@ -101,3 +110,84 @@ already fit.
 | 12 | 4 | yes | 36000 | +34.825% | 10 / 2.598 / — / — | 9 / 2.494 / 35554 / 0.970912 | 10 / 2.691 / 35554 / 0.970912 |
 | 12 | 4 | yes | 44000 | +24.289% | 7 / 1.795 / 43748 / 0.980453 | 5 / 1.364 / 43748 / 0.980453 | 6 / 1.645 / 43748 / 0.980453 |
 | 12 | 4 | yes | 50000 | +17.864% | 7 / 1.830 / 49901 / 0.985406 | 6 / 1.555 / 49901 / 0.985406 | 6 / 1.642 / 49901 / 0.985406 |
+
+## Audio-aware retries (#51)
+
+Run with the same prerequisites plus FFmpeg's subtitles filter (libass)
+and a font for the captions. To keep the inputs, captions and successful
+outputs, set `PWEBM_BENCH_OUTPUT` to a new directory outside the checkout.
+
+```sh
+bun benchmarks/webm-margins.ts --audio > audio.csv
+```
+
+This run compares the unmodified CLI at
+`13cce6dbb15726ecb17643d4e14ffca40e11e1a3` (policy `0`), a private copy
+with the same flat 5% reserve as above (`5`) and a snapshot of the working
+tree (`checkout`). All use the checkout's installed dependencies. The
+audio-aware version subtracts the audio packet bytes it can read from the
+first oversized output before setting the video bitrate. Container overhead
+and any unobserved audio must still fit. All policies check the actual file.
+
+- **Regression** uses 160×90 testsrc2 at 12 fps for two seconds, CRF 10,
+  default threading and the CLI test's 0.05 MiB cap (52,428 whole bytes).
+- **Pattern** repeats the four-second 44,000-byte cases from the original
+  study, including the 6 fps audio failure. These retain CPU-used 4 and
+  Opus's default variable bitrate mode.
+- **Quiet** and **pan** use [generated animation](../benchmarks/scenes.ts)
+  at 640×360 and 12 fps for eight seconds. A square bounces over a fixed
+  skyline or moves five times faster over scrolling buildings. The pan
+  burns two SRT cues with `--subs-file`. SSIM uses the same captions
+  rendered on the lossless reference before aligning frames by index.
+- Regression and animation use the default CPU-used 0 and constant bitrate
+  Opus when enabled. Other settings and validation follow the original
+  study. Each row represents one matched input and limit.
+
+### Matched audio study results
+
+The measured runtime matches `a531c3370ad278747a124c7de7065e4a4ec50654`
+on macOS 27.3 arm64 with Bun 1.5.0 and FFmpeg and FFprobe 9.0.2.
+The two larger animation budgets were added during the study and run
+separately. Other encodes shared the machine. Elapsed times in the CSV
+are informational. Font choice and encoder versions can change the results.
+
+Each cell gives **attempts / final bytes / SSIM**. A dash means no output.
+Rates are in kbit/s. A zero rate means silent output.
+
+| Scene | Opus | Limit (B) | Baseline | Flat 5% | Audio-aware |
+|---|---:|---:|---|---|---|
+| Regression | 0 | 52428 | 1 / 30256 / 0.999145 | 1 / 30256 / 0.999145 | 1 / 30256 / 0.999145 |
+| Regression | 128 | 52428 | 10 / — / — | 10 / — / — | 2 / 48928 / 0.991982 |
+| Pattern 6 fps | 0 | 44000 | 2 / 43829 / 0.995388 | 2 / 42428 / 0.994948 | 2 / 43829 / 0.995388 |
+| Pattern 6 fps | 16 | 44000 | 10 / — / — | 10 / — / — | 10 / — / — |
+| Pattern 12 fps | 0 | 44000 | 10 / — / — | 2 / 43868 / 0.987753 | 10 / — / — |
+| Pattern 12 fps | 16 | 44000 | 7 / 43743 / 0.980453 | 5 / 43743 / 0.980453 | 6 / 43743 / 0.980453 |
+| Quiet | 32 | 47000 | 10 / — / — | 10 / — / — | 10 / — / — |
+| Quiet | 32 | 52000 | 4 / 51727 / 0.999501 | 8 / 51952 / 0.999332 | 2 / 49756 / 0.998008 |
+| Pan | 64 | 87000 | 10 / — / — | 10 / — / — | 10 / — / — |
+| Pan | 64 | 96500 | 10 / — / — | 10 / — / — | 2 / 90727 / 0.992172 |
+
+| Policy | Successes | Attempts including failures | Elapsed (s) | Mean SSIM on four common successes |
+|---|---:|---:|---:|---:|
+| Baseline | 4/10 | 74 | 208.481 | 0.99362175 |
+| Flat 5% | 5/10 | 68 | 199.252 | 0.99346950 |
+| Audio-aware | 6/10 | 55 | 125.119 | 0.99324850 |
+
+Audio budgeting recovered the 128 kbit/s regression and the 96,500-byte
+pan in two attempts each. Silent results matched baseline, including the
+12 fps failure that only the flat reserve recovered. All policies still
+missed the tighter animation budgets and the original 6 fps audio case.
+
+The mean gives equal weight to each common success. The entire SSIM loss
+against baseline came from the 52,000-byte quiet scene. Sampled frames
+showed more artifacts around the moving square and windows there. In the
+96,500-byte pan, both captions were legible and absent between cues, with
+some smearing around edges compared with the rendered reference. These
+frame checks cannot establish playback quality throughout a clip.
+
+Keep the silent policy unchanged and leave out an additional fixed reserve
+for now. Audio budgeting already left about 6% unused in the successful
+pan. The flat reserve alone missed both recovered cases. This small sample
+uses only mono tones and synthetic images, and does not measure a combined
+audio and overhead reserve. A separate comparison would be needed to pick
+one, particularly for longer clips with variable-rate audio.
