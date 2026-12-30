@@ -237,6 +237,14 @@ const encodeRequest = async (args: ArgsSchema) => {
     "-1",
   ];
 
+  using output = stageWebmOutput(outFile, args);
+  if (!output && duration === undefined && args.sizeLimit > 0) {
+    throw new EncodingError(
+      "Cannot enforce a WebM size limit on direct output without a known duration. " +
+        "Use a regular local file, set -to after the inputs or disable the limit with --size-limit 0.",
+    );
+  }
+
   passLogFile = path.join(TEMP_PATH, CLI_NAME + "2pass");
 
   const firstPassCmd = [
@@ -255,7 +263,6 @@ const encodeRequest = async (args: ArgsSchema) => {
     "-y",
   ];
 
-  using output = stageWebmOutput(outFile, args);
   const secondPassCmd = [
     ...cmd,
     ...noAudio,

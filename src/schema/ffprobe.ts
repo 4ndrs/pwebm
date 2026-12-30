@@ -5,7 +5,7 @@ const Format = z.object({
   format_long_name: z.string(),
   size: z.string().transform(Number),
   duration: z.string().transform(Number).optional(),
-  start_time: z.string(),
+  start_time: z.string().optional(),
 });
 
 const Stream = z.object({

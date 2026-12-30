@@ -64,6 +64,8 @@ pwebm allows up to 10 attempts per request, including the initial encode. It sto
 
 For regular local WebM files, pwebm writes each attempt in a temporary directory next to the destination. It replaces the destination only after a successful encode and size check. A failed or cancelled encode leaves an existing file intact. This requires write access to the directory and space for both files. A forced process kill or power loss can leave a hidden `.pwebm-*` directory. Single-pass encodes, FFmpeg protocol URLs, pipes and devices still use direct output.
 
+Direct output cannot be checked before writing or rolled back on failure. If the duration is unknown and a WebM size limit is enabled, pwebm rejects direct output before the first pass. Use a regular local path such as `clip.webm`, set an output stop time with `-to`, or disable the limit with `--size-limit 0`. For a known duration, direct output size checks rely on FFmpeg progress reports and can miss an overage if reports are incomplete or redirected.
+
 ### Examples
 
 ```bash

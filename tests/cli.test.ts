@@ -368,6 +368,48 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
     expectVideo("output.webm", "vp9");
   }, 30_000);
 
+  test("encodes an MJPEG stream without start time or duration", () => {
+    const input = run(
+      "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=12",
+      "-frames:v", "12", "-c:v", "mjpeg", "-threads", "1", "-f", "mjpeg", "input.mjpg",
+    );
+    expect(input.status, input.stderr).toBe(0);
+    const probe = run("ffprobe", "-v", "error", "-show_format", "-of", "json", "input.mjpg");
+    expect(probe.status, probe.stderr).toBe(0);
+    const { format } = JSON.parse(probe.stdout);
+    expect(format).not.toHaveProperty("start_time");
+    expect(format).not.toHaveProperty("duration");
+
+    const encoded = pwebm("-i", "input.mjpg", "output.webm");
+    expect(encoded.status, encoded.stderr).toBe(0);
+    expectVideo("output.webm", "vp9");
+  }, 30_000);
+
+  test("a size limit preserves file: output without duration or FFmpeg progress", () => {
+    createInput("-live", "1");
+    const destination = join(home, "direct.webm");
+    writeFileSync(destination, "previous output");
+    const encoded = pwebm(
+      "-i", "input.mkv", "-sl", "0.001", "file:direct.webm", "-ep", "-progress", "/dev/null",
+    );
+    expect(encoded.status).toBe(1);
+    expect(readFileSync(destination, "utf8")).toBe("previous output");
+  }, 30_000);
+
+  test("direct WebM output requires a duration or a disabled size limit", () => {
+    createInput("-live", "1");
+    const rejected = pwebm("-i", "input.mkv", "/dev/null");
+    expect(rejected.status).toBe(1);
+    expect(rejected.stdout).not.toContain("Processing");
+    expect(rejected.stderr).toContain("duration");
+    expect(rejected.stderr).toContain("--size-limit 0");
+
+    for (const options of [["-to", "1"], ["-sl", "0"]]) {
+      const encoded = pwebm("-i", "input.mkv", ...options, "/dev/null");
+      expect(encoded.status, encoded.stderr).toBe(0);
+    }
+  }, 30_000);
+
   test("unknown duration omits live progress and a failed limit leaves the queue running", async () => {
     createInput("-live", "1");
     const clips = join(home, "clips");
@@ -375,23 +417,51 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
     const destination = join(clips, "saved.webm");
     writeFileSync(destination, "previous output");
 
+    // Hold the first encode after a synthetic progress record until status has been read.
+    writeFileSync(join(home, "ffmpeg"), `#!/bin/sh
+set -eu
+for arg in "$@"; do
+  if [ "$arg" = first.mkv ]; then
+    printf 'total_size=1024\nout_time_us=500000\nprogress=continue\n'
+    touch ready
+    while [ ! -f release ]; do
+      [ -d "$HOME" ] && kill -0 "$PPID" || exit 1
+      sleep 0.02
+    done
+  fi
+done
+exec "$REAL_FFMPEG" "$@"
+`, { mode: 0o700 });
+    const { cwd, env } = sandbox();
     const main = Bun.spawn(
-      [process.execPath, cli, "-i", "input.mkv", "-vf", "realtime=speed=0.5", "-c:v", "ffv1", "first.mkv"],
-      { ...sandbox(), stdout: "pipe", stderr: "pipe" },
+      [process.execPath, cli, "-i", "input.mkv", "-c:v", "ffv1", "first.mkv"],
+      {
+        cwd, stdout: "pipe", stderr: "pipe",
+        env: { ...env, PATH: `${home}:${env.PATH}`, REAL_FFMPEG: Bun.which("ffmpeg")! },
+      },
     );
     const progress = new Response(main.stdout).text();
     const errors = new Response(main.stderr).text();
     await withQueue(main, async () => {
-      const tiny = pwebm("-i", "input.mkv", "-sl", "0.001", destination);
-      expect(tiny.status, tiny.stderr).toBe(0);
-      const bounded = pwebm("-i", "input.mkv", "-to", "0.5", "last.webm");
-      expect(bounded.status, bounded.stderr).toBe(0);
+      try {
+        const deadline = Date.now() + 5_000;
+        while (!existsSync(join(home, "ready"))) {
+          if (main.exitCode !== null || Date.now() >= deadline) {
+            throw new Error("FFmpeg did not signal progress");
+          }
+          await Bun.sleep(10);
+        }
+        const tiny = pwebm("-i", "input.mkv", "-sl", "0.001", destination);
+        expect(tiny.status, tiny.stderr).toBe(0);
+        const bounded = pwebm("-i", "input.mkv", "-to", "0.5", "last.webm");
+        expect(bounded.status, bounded.stderr).toBe(0);
 
-      // Allow FFmpeg to send a progress report during the paced single pass.
-      await Bun.sleep(650);
-      const status = pwebm("-status");
-      expect(status.status, status.stderr).toBe(0);
-      expect(JSON.parse(status.stdout)).toEqual({ stage: "SINGLE-PASS", current: 1, total: 3 });
+        const status = pwebm("-status");
+        expect(status.status, status.stderr).toBe(0);
+        expect(JSON.parse(status.stdout)).toEqual({ stage: "SINGLE-PASS", current: 1, total: 3 });
+      } finally {
+        writeFileSync(join(home, "release"), "");
+      }
 
       expect(await main.exited).toBe(1);
       expect(await progress).not.toMatch(/NaN|Infinity/);
