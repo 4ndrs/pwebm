@@ -206,15 +206,17 @@ const encodeRequest = async (args: ArgsSchema) => {
     let subtitles = `subtitles=filename=${escapeSubtitleFilename(file)}`;
     const start = args.inputs.length === 1 && args.inputs[0].startTime;
     if (start) {
-      const seconds = getSeconds(start);
-      if (Number.isFinite(seconds) && seconds > 0) {
-        // FFmpeg seeks in microseconds. Convert to filter ticks before shifting
-        // to source time so half-tick seeks round the same way as the input.
-        const offset = `round(${Math.round(seconds * 1_000_000)}/(1000000*TB))`;
-        // setpts drops frame durations on FFmpeg 7.1. Keep the original frames
-        // as the timing reference and take all pixels from the rendered branch.
-        subtitles = "split[base][render];[render]" +
-          `setpts=PTS+${offset},${subtitles},setpts=PTS-${offset}[burned];` +
+      const us = seekMicroseconds(start);
+      if (us > 0) {
+        // Recover an integer track timescale when possible. Dividing by a
+        // floating-point tick duration can round an exact half tick down.
+        const rate = "if(eq(TB,1/round(1/TB)),round(1/TB),1/TB)";
+        const offset = `round(${us}*${rate}/1000000)`;
+        // setpts drops frame durations on FFmpeg 7.1. Use the original timing
+        // for blend, rescaling durations before framesync switches to AVTB.
+        // Keep the source time base on the branch that renders the cues.
+        subtitles = "split[timing][render];[timing]settb=AVTB[base];[render]" +
+          `setpts='PTS+${offset}',${subtitles},setpts='PTS-${offset}'[burned];` +
           "[base][burned]blend=all_opacity=0";
       }
     }
@@ -598,6 +600,15 @@ const getSeconds = (timestamp: string) => {
   const divisor = unit === "ms" ? 1_000 : unit === "us" ? 1_000_000 : 1;
   return value / divisor;
 };
+
+// FFmpeg discards fractional microseconds before rescaling an input seek.
+function seekMicroseconds(timestamp: string) {
+  const digits = timestamp.endsWith("us") ? 0 : timestamp.endsWith("ms") ? 3 : 6;
+  const truncated = timestamp.replace(/\.(\d+)/, (_, fraction: string) =>
+    "." + fraction.slice(0, digits)
+  );
+  return Math.round(getSeconds(truncated) * 1_000_000);
+}
 
 // Escape the filename for the filter option, then for the enclosing filtergraph.
 const escapeSubtitleFilename = (file: string) =>
