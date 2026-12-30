@@ -5,7 +5,7 @@ import { status } from "./status";
 import { logger } from "./logger";
 import { decideWebmRetry } from "./webm-retry";
 import { CLI_NAME } from "./constants";
-import { unlinkSync } from "fs";
+import { accessSync, constants, unlinkSync } from "fs";
 import { ArgsSchema } from "./schema/args";
 import { FFProbeSchema } from "./schema/ffprobe";
 import { ProgressSchema } from "./schema/ffmpeg";
@@ -191,15 +191,21 @@ const encodeRequest = async (args: ArgsSchema) => {
     return;
   }
 
-  // this is just for convenience to quick burn subtitles for single input streams
-  // picks the first input file and burns its subtitles to the output stream
-  // this won't work with input seeking since they will be de-synced
-  const subtitles = `subtitles=${escapeSpecialCharacters(args.inputs[0].file)}`;
+  if (args.subs) {
+    let file = args.inputs[0].file;
+    if (typeof args.subs === "string") {
+      // Preserve symlink/.. components for the filesystem to resolve.
+      file = path.isAbsolute(args.subs) ? args.subs : args.cwd + path.sep + args.subs;
+      try {
+        accessSync(file, constants.R_OK);
+      } catch {
+        throw new EncodingError(`Cannot read subtitle file: ${args.subs}`);
+      }
+    }
 
-  if (args.subs && args.vf) {
-    vf[1] += "," + subtitles;
-  } else if (args.subs) {
-    vf.push("-vf", subtitles);
+    const subtitles = `subtitles=filename=${escapeSubtitleFilename(file)}`;
+    if (args.vf) vf[1] += "," + subtitles;
+    else vf.push("-vf", subtitles);
   }
 
   // we don't want any of these
@@ -579,19 +585,9 @@ const getSeconds = (timestamp: string) => {
   return value / divisor;
 };
 
-const escapeSpecialCharacters = (value: string) =>
-  value
-    // Square brackets
-    .replace(/\[/g, "\\[")
-    .replace(/\]/g, "\\]")
-    // Single quotes
-    .replace(/'/g, "\\\\\\'")
-    // Semicolon
-    .replace(/;/g, "\\;")
-    // Colon
-    .replace(/:/g, "\\\\:")
-    // Comma
-    .replace(/,/g, "\\,");
+// Escape the filename for the filter option, then for the enclosing filtergraph.
+const escapeSubtitleFilename = (file: string) =>
+  file.replace(/[\\':\s]/g, "\\$&").replace(/[\\'\[\],;\s]/g, "\\$&");
 
 function segmentDuration(end: number | undefined, startTime?: string) {
   if (end === undefined) return undefined;

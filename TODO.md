@@ -10,5 +10,4 @@
 
 ## Encoding
 
-- Select a subtitle file directly and support turning off a configured `subs = true` for one request.
 - Evaluate a bitrate safety margin to reduce repeated attempts near the size limit.

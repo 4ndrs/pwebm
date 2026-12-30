@@ -37,7 +37,8 @@ If you omit the output file, pwebm generates a name from the Unix timestamp in m
 | `-vf` | Pass video filters to FFmpeg. |
 | `-deadline` | Choose `good` (default) or `best` for libvpx. |
 | `-cpu-used` | Set the libvpx speed from `0` (default) to `5`. Higher values favor speed over quality. |
-| `-subs` | Burn subtitles into a WebM. |
+| `-subs` | Burn subtitles from the first input into a WebM. |
+| `--subs-file <path>` | Burn subtitles from an external file into a WebM. |
 | `--no-subs` | Disable automatic subtitle burning for this request. |
 | `-sl`, `--size-limit` | Set the [WebM size limit](#webm-size-limits) in MiB. Defaults to `4`. Use `0` to disable it. |
 | `--video-path` | Set the directory for generated filenames. Defaults to `~/Movies/pwebm/` on macOS and `~/Videos/pwebm/` elsewhere. An explicit output path takes precedence. |
@@ -48,9 +49,11 @@ If you omit the output file, pwebm generates a name from the Unix timestamp in m
 
 Use `-c:v libvpx` for VP8 or `-c:v libvpx-vp9` for VP9. Both produce WebM with a size limit. Other encoders use a single pass and default to MKV with the other streams copied. The WebM size limit does not apply to those encodes.
 
-If you set `subs = true` in your configuration, use `--no-subs` to skip subtitles for one request. The last of `-subs` and `--no-subs` wins. Later requests still use the configured default.
+If you set `subs = true` in your configuration, use `--no-subs` to skip subtitles for one request. The last of `-subs`, `--subs-file` and `--no-subs` wins. Later requests still use the configured default.
 
-For WebM, `-subs` burns subtitles from the first input into the video. This requires an FFmpeg build with the `subtitles` filter (libass). Use output seeking with `-subs` to keep subtitle timing aligned. To select a different subtitle file, pass the FFmpeg `subtitles` filter through `-vf`.
+Both `-subs` and `--subs-file` require FFmpeg with the `subtitles` filter (libass). Use output seeking by placing `-ss` and `-to` after the last input. Input seeking can put subtitles out of sync.
+
+Relative subtitle paths start in the directory where you submitted the request, even when queued. If the file is unreadable, that request fails and the queue continues.
 
 ### WebM size limits
 
@@ -77,6 +80,9 @@ pwebm -ss 00:00:02.268 -to 00:00:10.310 -i input.mkv segment.webm
 
 # Seek in the output to keep burned-in subtitles in sync
 pwebm -i input.mkv -ss 00:00:02.268 -to 00:00:10.310 -subs subtitled.webm
+
+# Burn an external subtitle file using the original video's timestamps
+pwebm -i input.mkv -ss 1 -to 4 --subs-file "English captions.srt" clip.webm
 
 # Skip configured subtitles for this clip
 pwebm -i input.mkv --no-subs plain.webm
