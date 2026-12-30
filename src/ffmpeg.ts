@@ -212,13 +212,10 @@ const encodeRequest = async (args: ArgsSchema) => {
         // floating-point tick duration can round an exact half tick down.
         const rate = "if(eq(TB,1/round(1/TB)),round(1/TB),1/TB)";
         const offset = `round(${us}*${rate}/1000000)`;
-        // setpts drops frame durations on FFmpeg 7.1. Keep the original clock
-        // for output trim rounding, except where blend's framesync switches
-        // to AVTB (track timescale >= 500 kHz) without rescaling durations.
-        const timing = "settb='if(lte(intb,2*AVTB),AVTB,intb)'";
-        subtitles = `split[timing][render];[timing]${timing}[base];[render]` +
-          `setpts='PTS+${offset}',${subtitles},setpts='PTS-${offset}'[burned];` +
-          "[base][burned]blend=all_opacity=0";
+        // Render a full-frame copy at source time. feedback copies only the
+        // pixels back, leaving the original time base, PTS and duration intact.
+        subtitles = "null[base];[base][burned]feedback[clip][render];" +
+          `[render]setpts='PTS+${offset}',${subtitles}[burned];[clip]null`;
       }
     }
     if (args.vf) vf[1] += "," + subtitles;

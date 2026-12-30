@@ -51,7 +51,9 @@ Use `-c:v libvpx` for VP8 or `-c:v libvpx-vp9` for VP9. Both produce WebM with a
 
 If you set `subs = true` in your configuration, use `--no-subs` to skip subtitles for one request. The last of `-subs`, `--subs-file` and `--no-subs` wins. Later requests still use the configured default.
 
-Both `-subs` and `--subs-file` require FFmpeg with the `subtitles` filter (libass). For a single input, use the original video's timestamps in external subtitle files. Whether you put `-ss` before or after `-i`, a cue already active at the cut appears immediately and later cues keep their original timing relative to the cut. If you use both, the output seek starts from the input seek point. For example, `-ss 2 -i input.mkv -ss 1` starts at source time 3 seconds.
+Both `-subs` and `--subs-file` require FFmpeg with the `subtitles` filter (libass). Burning subtitles with an input seek also uses the `feedback` filter. If your build lacks it, put `-ss` after the input.
+
+For a single input, use the original video's timestamps in external subtitle files. Whether you put `-ss` before or after `-i`, a cue already active at the cut appears immediately and later cues keep their original timing relative to the cut. If you use both, the output seek starts from the input seek point. For example, `-ss 2 -i input.mkv -ss 1` starts at source time 3 seconds.
 
 With multiple inputs, use output seeking for subtitles. pwebm only compensates for input seeking with a single input. Custom filters that change timestamps, such as `setpts`, can shift cues because `-vf` runs before subtitle rendering.
 

@@ -347,29 +347,38 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
     }
   }, 30_000);
 
-  for (const [name, trim] of [
-    ["stop", ["-to", "3.0001"]],
-    ["start", ["-ss", "0.5001", "-to", "3.5001"]],
+  for (const [file, scale, start, trim, first, last] of [
+    ["stop.mkv", 0, "2", ["-to", "3.0001"], 24, 59],
+    ["start.mkv", 0, "2", ["-ss", "0.5001", "-to", "3.5001"], 30, 65],
+    ["10MHz.mp4", 10_000_000, "2.5", ["-to", "3.166667"], 30, 68],
+    ["600kHz.mp4", 600_000, "2", ["-to", "3.083334"], 24, 60],
+    ["fractional.avi", 0, "2", ["-to", "3"], 24, 59],
   ] as const) {
-    subtitleTest(`burning subtitles preserves a sub-tick output ${name}`, () => {
+    subtitleTest(`burning subtitles preserves output trim timing for ${file}`, () => {
       writeFileSync(join(home, "cues.srt"), "1\n00:00:03,000 --> 00:00:04,000\nACTIVE\n");
+      const avi = file.endsWith(".avi");
+      const rate = avi ? "600001/50000" : "12";
+      const codecs = scale
+        ? ["-c:v", "mpeg4", "-video_track_timescale", String(scale), "-c:s", "mov_text"]
+        : ["-c:v", "ffv1", "-c:s", "srt"];
       // Mark the first and last source frames of each cut in the top left.
       const input = run(
         "ffmpeg", "-v", "error", "-f", "lavfi", "-i",
-        "color=black:size=320x180:rate=12:duration=6", "-i", "cues.srt",
-        "-vf", "drawbox=w=32:h=32:color=white:t=fill:enable='eq(n,24)+eq(n,30)+eq(n,59)+eq(n,65)'",
-        "-c:v", "ffv1", "-c:s", "srt", "input.mkv",
+        `color=black:size=320x180:rate=${rate}:duration=6`, ...(avi ? [] : ["-i", "cues.srt"]),
+        "-vf", `drawbox=w=32:h=32:color=white:t=fill:enable='eq(n,${first})+eq(n,${last})'`,
+        ...codecs, file,
       );
       expect(input.status, input.stderr).toBe(0);
-      const cut = ["-ss", "2", "-i", "input.mkv", ...trim];
+      const cut = ["-ss", start, "-i", file, ...trim];
       const plain = encodeSubtitleClip("plain.webm", [...cut, "--no-subs"]);
-      expect(plain.frames).toHaveLength(36);
+      expect(plain.frames).toHaveLength(last - first + 1);
       expect(plain.markers[0]).toBe(true);
       expect(plain.markers.at(-1)).toBe(true);
       for (const [source, subs] of [
-        ["embedded", ["-subs"]],
         ["external", ["--subs-file", "cues.srt"]],
+        ["embedded", ["-subs"]],
       ] as const) {
+        if (avi && source === "embedded") continue;
         const clip = encodeSubtitleClip(`${source}.webm`, [...cut, ...subs]);
         expect(clip.frames).toHaveLength(plain.frames.length);
         expect(clip.frames).toEqual(plain.frames);

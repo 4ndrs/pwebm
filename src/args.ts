@@ -68,6 +68,7 @@ Options:
   -subs                      Burn subtitles from the first input into WebM
   --subs-file <path>         Burn an external subtitle file into WebM (requires libass)
                              Use source timestamps. With one input, seek before or after -i
+                             Seeking before -i with subtitles requires the FFmpeg feedback filter
                              With multiple inputs, seek after the inputs. Timestamp filters can shift cues
   --no-subs                  Disable subtitle burning for this request, even with subs = true
                              The last of -subs, --subs-file and --no-subs wins
