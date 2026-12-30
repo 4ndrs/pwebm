@@ -1,8 +1,10 @@
+import { EncodingError } from "./encoding-error";
+import { stageWebmOutput } from "./webm-output";
 import { queue } from "./queue";
 import { status } from "./status";
 import { logger } from "./logger";
 import { CLI_NAME, MAX_WEBM_ATTEMPTS } from "./constants";
-import { statSync, unlinkSync } from "fs";
+import { unlinkSync } from "fs";
 import { ArgsSchema } from "./schema/args";
 import { FFProbeSchema } from "./schema/ffprobe";
 import { ProgressSchema } from "./schema/ffmpeg";
@@ -12,8 +14,6 @@ import { TEMP_PATH, NULL_DEVICE_PATH } from "./paths";
 import path from "path";
 
 type Subprocess = _Subprocess<"ignore", "pipe", "pipe">;
-
-export class EncodingError extends Error {}
 
 let forceKilled = false;
 let passLogFile: string | undefined;
@@ -241,6 +241,7 @@ const encodeRequest = async (args: ArgsSchema) => {
     "-y",
   ];
 
+  using output = stageWebmOutput(outFile, args);
   const secondPassCmd = [
     ...cmd,
     ...noAudio,
@@ -253,7 +254,7 @@ const encodeRequest = async (args: ArgsSchema) => {
     "-passlogfile",
     passLogFile,
     ...extraParams,
-    outFile,
+    output?.file ?? outFile,
     "-y",
   ];
 
@@ -336,12 +337,10 @@ const encodeRequest = async (args: ArgsSchema) => {
     }
 
     // Progress reports can be incomplete or redirected by --extra-params.
-    if (!oversizedBytes && limitInBytes > 0) {
-      const output = statSync(path.resolve(args.cwd, outFile), {
-        throwIfNoEntry: false,
-      });
-      if (output?.isFile() && output.size > limitInBytes) {
-        oversizedBytes = output.size;
+    if (output && !oversizedBytes && limitInBytes > 0) {
+      const size = output.size;
+      if (size > limitInBytes) {
+        oversizedBytes = size;
       }
     }
 
@@ -379,7 +378,7 @@ const encodeRequest = async (args: ArgsSchema) => {
     ) {
       throw new EncodingError(
         `Could not meet the ${args.sizeLimit} MiB size limit after ${triesCount} ${triesCount === 1 ? "attempt" : "attempts"}. ` +
-          "The output may be incomplete. Increase the limit or use --size-limit 0 to disable it.",
+          "Increase the limit or use --size-limit 0 to disable it.",
       );
     }
 
@@ -407,6 +406,7 @@ const encodeRequest = async (args: ArgsSchema) => {
     triesCount++;
   }
 
+  output?.publish();
   const queueIsDone = queue.getProcessedCount() === queue.getTotalCount();
 
   logger.info(queue.getStatus() + ": {GREEN}100%{/GREEN}", {
