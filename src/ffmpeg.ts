@@ -203,7 +203,17 @@ const encodeRequest = async (args: ArgsSchema) => {
       }
     }
 
-    const subtitles = `subtitles=filename=${escapeSubtitleFilename(file)}`;
+    let subtitles = `subtitles=filename=${escapeSubtitleFilename(file)}`;
+    const start = args.inputs.length === 1 && args.inputs[0].startTime;
+    if (start) {
+      // Input seeking rebases frames before filtering. Restore source time only
+      // for libass, then undo the same whole-tick offset before output seeking.
+      const seconds = getSeconds(start);
+      if (Number.isFinite(seconds)) {
+        const offset = `round(${seconds}/TB)`;
+        subtitles = `setpts=PTS+${offset},${subtitles},setpts=PTS-${offset}`;
+      }
+    }
     if (args.vf) vf[1] += "," + subtitles;
     else vf.push("-vf", subtitles);
   }

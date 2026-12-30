@@ -263,6 +263,75 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
     });
   }, 30_000);
 
+  test.skipIf(!hasSubtitlesFilter())("burns source-timed cues across seeks", () => {
+    const cues = [
+      "1\n00:00:00,750 --> 00:00:01,250\nEXPIRED",
+      "2\n00:00:02,000 --> 00:00:03,000\nACTIVE",
+      "3\n00:00:04,000 --> 00:00:04,500\nLATER",
+    ].join("\n\n") + "\n";
+    writeFileSync(join(home, "cues.srt"), cues);
+    // Distinguish the external file from the embedded stream.
+    writeFileSync(join(home, "external.srt"), cues.replace("04,500", "05,000"));
+    const input = run(
+      "ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+      "color=black:size=320x180:rate=12:duration=6", "-i", "cues.srt",
+      "-c:v", "ffv1", "-c:s", "srt", "input.mkv",
+    );
+    expect(input.status, input.stderr).toBe(0);
+
+    function encode(file: string, args: string[], seconds = 3) {
+      const result = pwebm(...args, file);
+      expect(result.status, result.stderr).toBe(0);
+      const probe = run(
+        "ffprobe", "-v", "error", "-show_entries", "format=duration:frame=pts_time,duration_time",
+        "-of", "json", file,
+      );
+      expect(probe.status, probe.stderr).toBe(0);
+      const { frames, format } = JSON.parse(probe.stdout);
+      expect(frames).toHaveLength(seconds * 12);
+      for (let i = 0; i < frames.length; i++) {
+        expect(Number(frames[i].pts_time)).toBeCloseTo(i / 12, 3);
+      }
+      // FFmpeg 7.1 can omit frame durations after setpts and report the last
+      // timestamp as the container duration. Check the full presentation span.
+      const last = frames.at(-1);
+      const duration = Number(format.duration);
+      const missingTail = !last.duration_time && duration === Number(last.pts_time);
+      expect(missingTail ? duration + 1 / 12 : duration).toBeCloseTo(seconds, 3);
+
+      const pixels = 320 * 180;
+      const decoded = spawnSync("ffmpeg", [
+        "-v", "error", "-i", file, "-pix_fmt", "gray", "-f", "rawvideo", "-",
+      ], { ...sandbox(), maxBuffer: 5_000_000, timeout: 15_000 });
+      expect(decoded.status, decoded.stderr.toString()).toBe(0);
+      expect(decoded.stdout.length).toBe(seconds * 12 * pixels);
+      return Array.from({ length: seconds * 12 }, (_, frame) =>
+        decoded.stdout.subarray(frame * pixels, (frame + 1) * pixels).some(value => value > 100)
+      );
+    }
+
+    const cut = ["-ss", "00:00:02.500", "-to", "5.5", "-i", "input.mkv"];
+    const plain = encode("plain.webm", [...cut, "-subs", "--no-subs"]);
+    expect(plain).toEqual(Array(36).fill(false));
+
+    for (const [name, subs, end] of [
+      ["embedded", ["-subs"], 54],
+      ["external", ["--subs-file", "external.srt"], 60],
+    ] as const) {
+      const full = encode(`${name}.webm`, ["-i", "input.mkv", ...subs], 6);
+      // Source frames at 12 fps, with the cut at frame 30 (2.5 seconds).
+      expect(full).toEqual(Array.from({ length: 72 }, (_, i) =>
+        (i >= 9 && i < 15) || (i >= 24 && i < 36) || (i >= 48 && i < end)
+      ));
+      const expected = full.slice(30, 66);
+      const output = ["-i", "input.mkv", "-ss", "2.5", "-to", "5.5"];
+      const both = ["-ss", "1", "-i", "input.mkv", "-ss", "1.5", "-to", "4.5"];
+      expect(encode(`${name}-input.webm`, [...cut, ...subs])).toEqual(expected);
+      expect(encode(`${name}-output.webm`, [...output, ...subs])).toEqual(expected);
+      expect(encode(`${name}-both.webm`, [...both, ...subs])).toEqual(expected);
+    }
+  }, 30_000);
+
   test.skipIf(!hasSubtitlesFilter())("queued --subs-file keeps cues aligned with output seeking", async () => {
     const input = run(
       "ffmpeg", "-v", "error", "-f", "lavfi", "-i",
