@@ -570,7 +570,7 @@ const generateRandomFilename = () =>
 
 const getSeconds = (timestamp: string) => {
   // FFmpeg accepts a decimal value or a clock time, followed by an optional unit.
-  const match = /^((?:(?:\d+:)?[0-5]?\d:[0-5]?\d|\+?\d+)(?:\.\d*)?)(ms|us|s)?$/.exec(timestamp);
+  const match = /^((?:(?:\d+:)?[0-5]?\d:[0-5]?\d|[ \t\n\v\f\r]*\+?\d+)(?:\.\d*)?)(ms|us|s)?$/.exec(timestamp);
   if (!match) return NaN;
 
   const [, time, unit] = match;

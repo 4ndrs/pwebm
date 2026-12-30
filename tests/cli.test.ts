@@ -418,6 +418,13 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
     expectVideo("clip.webm", "vp9", 6);
   }, 30_000);
 
+  test("numeric seek times accept leading ASCII whitespace without input duration", () => {
+    createInput("-live", "1");
+    const encoded = pwebm("-i", "input.mkv", "-ss", "\t0.25", "-to", " 0.75", "file:clip.webm");
+    expect(encoded.status, encoded.stderr).toBe(0);
+    expectVideo("clip.webm", "vp9", 6);
+  }, 30_000);
+
   test("WebM retries use the full duration between suffixed timestamps", () => {
     createInput("-live", "1");
     const encoded = pwebm(
