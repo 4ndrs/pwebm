@@ -1,0 +1,11 @@
+{
+  "name": "pwebm-helper",
+  "private": true,
+  "scripts": {
+    "build": "tsc -p tsconfig.json && bun run build.ts"
+  },
+  "devDependencies": {
+    "@types/mpv-script": "0.32.8",
+    "typescript": "5.8.2"
+  }
+}

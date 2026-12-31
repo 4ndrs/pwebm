@@ -1,4 +1,5 @@
 {
+  "exclude": ["mpv/src", "mpv/dist", "pwebm-helper.js"],
   "compilerOptions": {
     "lib": ["ESNext"],
     "module": "esnext",

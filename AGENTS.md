@@ -1,8 +1,8 @@
 # Working on pwebm
 
 pwebm is a Bun CLI for size-limited WebM encoding. The executable imports
-TypeScript directly. There is no build step. Keep the command line usable
-both by people and by callers such as mpv scripts.
+TypeScript directly. Only the optional mpv helper requires a build.
+Treat [pwebm-helper](mpv/README.md) as a primary client of the CLI.
 
 ## Where to work
 
@@ -13,6 +13,11 @@ both by people and by callers such as mpv scripts.
 - `src/ffmpeg.ts` handles seeking, stream selection, passes and retries.
   Keep FFmpeg arguments as separate values. Input and output option order
   matters, and `--extra-params` consumes the rest of the command line.
+- When changing arguments, seeking, cropping, subtitles, filenames, queue
+  behavior or status JSON, check the mpv shortcuts and existing script options.
+  Keep playback responsive during both short WebMs and long MKVs with audio.
+  Edit `mpv/src/` and run `bun run build:helper` to update the checked-in
+  `pwebm-helper.js`. Keep that file directly loadable by mpv.
 - Keep CLI help and [README examples](README.md) aligned with user-visible
   changes. Do not mix dependency upgrades with unrelated behavior changes.
 
@@ -23,7 +28,9 @@ Follow [the testing guide](docs/testing.md). From a clean checkout run
 `bun test`. Use the Matt Pocock TDD workflow for behavior changes. Reproduce
 a failure through the CLI first, then make the smallest fix and rerun the suite.
 Keep fixtures synthetic and isolate home, working directory and temporary files.
-Never send `-kill` or test requests to a user's queue.
+Never send `-kill` or test requests to a user's queue. Use a private mpv
+configuration for helper tests and leave installed scripts untouched.
+Run `bun tests/windows-packaged.ts` for packaging or integration changes.
 
 ## Delivery
 

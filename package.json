@@ -7,11 +7,18 @@
     "url": "https://github.com/4ndrs/pwebm.git"
   },
   "module": "index.ts",
+  "workspaces": ["mpv"],
+  "scripts": {
+    "build:helper": "bun run --cwd mpv build"
+  },
   "files": [
+    "pwebm-helper.js",
+    "mpv/LICENSE",
+    "mpv/README.md",
     "pwebm",
     "src/",
     "bun.lock",
-    "tsconfig.json",
+    "/tsconfig.json",
     "TODO.md"
   ],
   "devDependencies": {

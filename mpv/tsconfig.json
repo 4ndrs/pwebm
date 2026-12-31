@@ -1,0 +1,12 @@
+{
+  "compilerOptions": {
+    "target": "ES5",
+    "module": "none",
+    "types": ["mpv-script"],
+    "strict": true,
+    "noEmitOnError": true,
+    "newLine": "lf",
+    "outFile": "./dist/helper.js"
+  },
+  "files": ["src/parser.ts", "src/index.ts"]
+}
