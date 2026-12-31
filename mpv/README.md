@@ -52,6 +52,10 @@ on Linux. If a clip is missing, check the [pwebm log](../README.md#logging).
 
 ## Queue overlay
 
+The draggable panel requires the helper bundled with pwebm 1.4.0 or later.
+If you copied the script into mpv, replace it after upgrading pwebm and
+restart mpv. If you linked to the bundled script, just restart mpv.
+
 Press **Ctrl+S** during an encode to show the current clip and pass.
 The progress bar appears when the encoder reports a percentage.
 Volume, seek and subtitle messages still appear as usual.
