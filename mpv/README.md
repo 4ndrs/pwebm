@@ -52,18 +52,28 @@ on Linux. If a clip is missing, check the [pwebm log](../README.md#logging).
 
 ## Queue overlay
 
-Press **Ctrl+S** during an encode. The panel shows the current request and
-pass. A retry adds a try number. The bar and percentage appear only when
-the encoder knows the progress of that pass. Press **Ctrl+Shift+S** to see
-how many requests are waiting and the attempt number for two-pass jobs.
-Volume, seek and subtitle messages can still appear while the panel is open.
+Press **Ctrl+S** during an encode to show the current clip and pass.
+The progress bar appears when the encoder reports a percentage.
+Volume, seek and subtitle messages still appear as usual.
 
-Left-drag anywhere on the panel to move it. Release near an edge or corner
-to snap into place. Drop it farther away to leave it exactly where you want.
-Dragging the video outside the panel still works as usual. The panel keeps
-its relative position when you resize the window or hide and show progress.
-Restarting mpv restores the configured corner. On builds without mouse area
-support, the panel stays in that corner.
+Press **Ctrl+Shift+S** to see how many clips are waiting and the attempt
+number for two-pass jobs. The compact view also shows retries.
+
+![Switching to detailed progress and watching the queue advance to the next clip](../docs/media/mpv-details.webp)
+
+### Move the panel
+
+Drag the panel with the left mouse button. Release near an edge or corner
+to snap it into place, or drop it in the middle to leave it there.
+Dragging the video outside the panel still works as usual.
+
+![Dragging the progress panel to the lower left and back to the upper right](../docs/media/mpv-drag.webp)
+
+The panel keeps its relative position when you resize the window or hide
+and show progress. Restarting mpv restores the configured corner. On builds
+without mouse area support, the panel stays in that corner.
+
+### Display settings
 
 To start with the detailed view in the upper left, add these lines to
 `script-opts/pwebm-helper.conf` and restart mpv.
