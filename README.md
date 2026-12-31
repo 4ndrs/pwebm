@@ -30,8 +30,8 @@ for an MKV. You can keep watching while pwebm encodes.
 
 With pwebm 1.4.0 or later, press **Ctrl+S** during an encode to show the
 [draggable progress panel](mpv/README.md#queue-overlay).
-The current helper briefly shows your setting at the top when you toggle
-progress or press **Ctrl+V** to toggle subtitle burning.
+Starting with 1.5.0, a capsule briefly shows the new setting when you
+toggle progress or press **Ctrl+V** to toggle subtitle burning.
 
 If you already use the [standalone helper](https://github.com/4ndrs/pwebm-helper),
 keep your configuration and [replace the existing script](mpv/README.md#installation).
@@ -137,7 +137,7 @@ pwebm -i input.mkv -c:v libx264 output.mkv
 
 ## Terminal progress
 
-The main terminal shows the request number and queue total, output filename, pass and elapsed time. The bar measures the current pass. If the percentage is unknown, the pass name stays visible. Narrow terminals omit some fields.
+Starting with 1.5.0, the main terminal shows the request number and queue total, output filename, pass and elapsed time. The bar measures the current pass. If the percentage is unknown, the pass name stays visible. Narrow terminals omit some fields.
 
 Use `--progress-details` to add a settings line for a request, or set `progressDetails = true` in the configuration file.
 
