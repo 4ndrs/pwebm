@@ -180,6 +180,8 @@ const options = {
   inputSeeking: false,
   showEncodingStatus: false,
   statusDetails: false,
+  statusDraggable: true,
+  statusSnap: true,
   statusPosition: "top-right",
   statusScale: 1,
   statusOpacity: 93,
@@ -224,6 +226,8 @@ mp.add_key_binding(
     }
   },
 );
+
+mp.add_key_binding(undefined, "drag-status", panelButton, { complex: true });
 
 mp.add_key_binding(options.statusDetailsKeybinding, "status-details", () => {
   options.statusDetails = !options.statusDetails;

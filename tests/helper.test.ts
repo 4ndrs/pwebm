@@ -164,3 +164,96 @@ test("an unresponsive status command is cancelled and cannot leave stale progres
   expect(helper.overlays.at(-1)).toBe("");
   expect(helper.messages.at(-1)).toBe("Encoding status unavailable");
 });
+
+test("only the visible panel claims clicks and a drag preserves the grab point", () => {
+  const helper = loadHelper(script, { showEncodingStatus: true });
+  const reply = '{"stage":"SINGLE-PASS","current":1,"total":1,"percentage":68}';
+  expect(helper.area).toBeUndefined();
+  helper.tick(reply);
+  expect(helper.area).toEqual([990, 20, 1260, 102]);
+  helper.move(1000, 50);
+  helper.button("down");
+  helper.move(530, 240);
+  helper.button("up");
+  helper.move(1100, 350);
+  helper.tick(reply);
+  expect(helper.overlays.at(-1)).toContain("pos(520,210)");
+  expect(helper.area).toEqual([520, 210, 790, 292]);
+  helper.press("ctrl+s");
+  expect(helper.area).toBeUndefined();
+  helper.press("ctrl+s");
+  helper.tick(reply);
+  expect(helper.area).toEqual([520, 210, 790, 292]);
+  helper.tick("", 1);
+  expect(helper.area).toBeUndefined();
+});
+
+test("releasing near an edge settles just that axis and tracks window size", () => {
+  const helper = loadHelper(script, { showEncodingStatus: true });
+  helper.tick('{"stage":"SINGLE-PASS","current":1,"total":1,"percentage":68}');
+  helper.move(1000, 50);
+  helper.button("down");
+  helper.move(45, 350);
+  helper.button("up");
+  expect(helper.area).toEqual([35, 320, 305, 402]);
+  helper.advance(0.04);
+  expect(helper.area![0]).toBeGreaterThan(20);
+  expect(helper.area![0]).toBeLessThan(35);
+  helper.advance(0.2);
+  expect(helper.area).toEqual([20, 320, 290, 402]);
+  helper.resize(2560, 1440);
+  expect(helper.area).toEqual([40, 640, 580, 804]);
+  helper.move(60, 700);
+  helper.button("down");
+  helper.move(1974, 1270);
+  helper.button("up");
+  helper.advance(0.2);
+  expect(helper.area).toEqual([1980, 1236, 2520, 1400]);
+  helper.press("ctrl+shift+s");
+  expect(helper.area).toEqual([1980, 1180, 2520, 1400]);
+  expect(helper.calls).toHaveLength(1);
+});
+
+test("hiding the panel during a snap or drag releases the mouse and stops redraws", () => {
+  for (const release of [false, true]) {
+    const helper = loadHelper(script, { showEncodingStatus: true });
+    helper.tick('{"stage":"FIRST-PASS","current":1,"total":1,"tries":1}');
+    helper.move(1000, 50);
+    helper.button("down");
+    helper.move(45, 350);
+    if (release) helper.button("up");
+    helper.press("ctrl+s");
+    helper.move(500, 300);
+    helper.advance(0.2);
+    expect(helper.area).toBeUndefined();
+    expect(helper.overlays.at(-1)).toBe("");
+  }
+});
+
+test("mouse controls and magnetic edges can be disabled independently", () => {
+  const reply = '{"stage":"SINGLE-PASS","current":1,"total":1,"percentage":68}';
+  const fixed = loadHelper(script, { showEncodingStatus: true, statusDraggable: false });
+  fixed.tick(reply);
+  expect(fixed.area).toBeUndefined();
+  expect(fixed.overlays).toHaveLength(1);
+  const free = loadHelper(script, { showEncodingStatus: true, statusSnap: false });
+  free.tick(reply);
+  free.move(1000, 50);
+  free.button("down");
+  free.move(45, 350);
+  free.button("up");
+  free.advance(0.2);
+  expect(free.area).toEqual([35, 320, 305, 402]);
+});
+
+test("dragging vertically in a narrow window preserves the configured side", () => {
+  const helper = loadHelper(script, { showEncodingStatus: true, statusPosition: "top-left" });
+  helper.resize(310, 720);
+  helper.tick('{"stage":"FIRST-PASS","current":1,"total":1,"tries":1}');
+  helper.move(50, 50);
+  helper.button("down");
+  helper.move(120, 300);
+  helper.button("up");
+  helper.resize(1280, 720);
+  expect(helper.area).toEqual([20, 270, 290, 338]);
+});

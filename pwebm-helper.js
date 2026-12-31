@@ -48,6 +48,128 @@ var parseStatus = function (status) {
     }
     return { stage: "IDLE" };
 };
+// This mpv JavaScript API isn't in @types/mpv-script. Never fall back to
+// a window-wide button binding if the player doesn't support mouse areas.
+var setMouseArea = mp.input_set_section_mouse_area;
+var section = mp.get_script_name() + "_panel";
+var margin = 20;
+var frame;
+var placement;
+var grab;
+var pointer = function () {
+    var pos = mp.get_property_native("mouse-pos");
+    if (!frame || !pos || !isFinite(pos.x) || !isFinite(pos.y))
+        return;
+    return { x: pos.x / frame.scaleX, y: pos.y / frame.scaleY };
+};
+var followPointer = function () {
+    var pos = pointer();
+    if (!pos || !grab || !frame || !placement || !lastStatus)
+        return;
+    // Store fractions of the available space, so placement survives resizing.
+    var fraction = function (distance, travel, fallback) {
+        return travel ? Math.max(0, Math.min(1, distance / travel)) : fallback;
+    };
+    placement = {
+        x: fraction(pos.x - grab.x - margin, frame.travelX, placement.x),
+        y: fraction(pos.y - grab.y - margin, frame.travelY, placement.y),
+    };
+    drawStatus(lastStatus);
+};
+var stopDragging = function () {
+    if (grab)
+        mp.unobserve_property(followPointer);
+    grab = undefined;
+};
+var snapTimer;
+var cancelSnap = function () {
+    if (snapTimer !== undefined)
+        clearTimeout(snapTimer);
+    snapTimer = undefined;
+};
+var snapToEdges = function () {
+    if (!options.statusSnap || !frame || !placement)
+        return;
+    var edge = function (fraction, travel) {
+        var nearest = Math.round(fraction);
+        return travel && Math.abs(nearest - fraction) * travel <= 24 ? nearest : fraction;
+    };
+    var from = placement;
+    var x = edge(from.x, frame.travelX);
+    var y = edge(from.y, frame.travelY);
+    if (x === from.x && y === from.y)
+        return;
+    // A critically damped spring settles in about 160 ms without overshooting.
+    var start = mp.get_time();
+    var step = function () {
+        snapTimer = undefined;
+        if (!lastStatus || !frame)
+            return;
+        var t = (mp.get_time() - start) * 40;
+        var remaining = t < 6.4 ? (1 + t) * Math.exp(-t) : 0;
+        placement = { x: x + (from.x - x) * remaining, y: y + (from.y - y) * remaining };
+        drawStatus(lastStatus);
+        if (remaining && frame)
+            snapTimer = setTimeout(step, 16);
+    };
+    snapTimer = setTimeout(step, 16);
+};
+var panelButton = function (event) {
+    if (event.canceled) {
+        stopDragging();
+        return;
+    }
+    if (event.event === "down") {
+        var pos = pointer();
+        if (!pos || !frame || grab)
+            return;
+        cancelSnap();
+        grab = { x: pos.x - frame.left, y: pos.y - frame.top };
+        mp.observe_property("mouse-pos", "native", followPointer);
+    }
+    else if (event.event === "up" && grab) {
+        followPointer();
+        stopDragging();
+        snapToEdges();
+    }
+};
+var disablePanelInput = function () {
+    cancelSnap();
+    stopDragging();
+    if (frame)
+        mp.commandv("disable-section", section);
+    frame = undefined;
+};
+var panelPosition = function (size, canvasWidth, canvasHeight, width, height) {
+    var travelX = Math.max(0, canvasWidth - width - 2 * margin);
+    var travelY = Math.max(0, canvasHeight - height - 2 * margin);
+    placement !== null && placement !== void 0 ? placement : (placement = {
+        x: /^(top|bottom)-left$/.test(options.statusPosition) ? 0 : 1,
+        y: /^bottom-(left|right)$/.test(options.statusPosition) ? 1 : 0,
+    });
+    var left = margin + Math.round(placement.x * travelX);
+    var top = margin + Math.round(placement.y * travelY);
+    if (!(size === null || size === void 0 ? void 0 : size.width) || !size.height || !setMouseArea || !options.statusDraggable) {
+        disablePanelInput();
+        return { left: left, top: top };
+    }
+    var scaleX = size.width / canvasWidth;
+    var scaleY = size.height / canvasHeight;
+    if (!frame || frame.left !== left || frame.top !== top ||
+        frame.scaleX !== scaleX || frame.scaleY !== scaleY ||
+        frame.travelX !== travelX || frame.travelY !== travelY) {
+        var enable = !frame;
+        if (enable) {
+            mp.commandv("define-section", section, "MBTN_LEFT script-binding " + mp.get_script_name() + "/drag-status\nMBTN_LEFT_DBL ignore", "force");
+        }
+        // Set the hit box before enabling. mpv handles window dragging everywhere else.
+        setMouseArea(section, Math.round(left * scaleX), Math.round(top * scaleY), Math.round((left + width) * scaleX), Math.round((top + height) * scaleY));
+        frame = { left: left, top: top, travelX: travelX, travelY: travelY, scaleX: scaleX, scaleY: scaleY };
+        if (enable)
+            mp.commandv("enable-section", section);
+    }
+    return { left: left, top: top };
+};
 // mpv renders each newline as a separate ASS event. Colors are BGR.
 var overlay = mp.create_osd_overlay("ass-events");
 var accentColor = function (rgb) { return /^[0-9a-f]{6}$/i.test(rgb)
@@ -68,7 +190,6 @@ var drawStatus = function (status) {
     var size = mp.get_osd_size();
     var aspect = (size === null || size === void 0 ? void 0 : size.width) && size.height ? size.width / size.height : 16 / 9;
     var width = 270;
-    var margin = 20;
     var active = status.stage !== "IDLE";
     var percent = "percentage" in status && status.percentage !== undefined
         ? Math.max(0, Math.min(100, Math.round(status.percentage))) : undefined;
@@ -79,9 +200,7 @@ var drawStatus = function (status) {
     var scale = Math.max(0.5, Math.min(2, options.statusScale));
     var canvasHeight = Math.round(Math.max(720 / scale, (width + margin * 2) / aspect));
     var canvasWidth = Math.round(canvasHeight * aspect);
-    var position = options.statusPosition;
-    var left = /^(top|bottom)-left$/.test(position) ? margin : canvasWidth - margin - width;
-    var top = /^bottom-(left|right)$/.test(position) ? canvasHeight - margin - height : margin;
+    var _a = panelPosition(size, canvasWidth, canvasHeight, width, height), left = _a.left, top = _a.top;
     var accent = accentColor(options.statusAccent);
     var opacity = Math.max(0, Math.min(100, options.statusOpacity));
     var alpha = ("0" + Math.round(255 * (1 - opacity / 100)).toString(16)).slice(-2);
@@ -136,6 +255,7 @@ var drawStatus = function (status) {
     overlay.update();
 };
 var hideStatus = function () {
+    disablePanelInput();
     if (!overlay.data)
         return;
     overlay.data = "";
@@ -281,6 +401,8 @@ var options = {
     inputSeeking: false,
     showEncodingStatus: false,
     statusDetails: false,
+    statusDraggable: true,
+    statusSnap: true,
     statusPosition: "top-right",
     statusScale: 1,
     statusOpacity: 93,
@@ -309,6 +431,7 @@ mp.add_key_binding(options.showEncodingStatusKeybinding, "show-encoding-status",
         unregisterStatusChecker();
     }
 });
+mp.add_key_binding(undefined, "drag-status", panelButton, { complex: true });
 mp.add_key_binding(options.statusDetailsKeybinding, "status-details", function () {
     options.statusDetails = !options.statusDetails;
     if (lastStatus) {

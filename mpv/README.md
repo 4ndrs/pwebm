@@ -58,6 +58,13 @@ the encoder knows the progress of that pass. Press **Ctrl+Shift+S** to see
 how many requests are waiting and the attempt number for two-pass jobs.
 Volume, seek and subtitle messages can still appear while the panel is open.
 
+Left-drag anywhere on the panel to move it. Release near an edge or corner
+to snap into place. Drop it farther away to leave it exactly where you want.
+Dragging the video outside the panel still works as usual. The panel keeps
+its relative position when you resize the window or hide and show progress.
+Restarting mpv restores the configured corner. On builds without mouse area
+support, the panel stays in that corner.
+
 To start with the detailed view in the upper left, add these lines to
 `script-opts/pwebm-helper.conf` and restart mpv.
 
@@ -96,7 +103,9 @@ params1=--size-limit 6 --extra-params -c:a libopus -b:a 128k
 | `showEncodingStatusKeybinding` | `ctrl+s` | Toggle monitoring. |
 | `statusDetails` | `no` | Start in detailed mode when monitoring. |
 | `statusDetailsKeybinding` | `ctrl+shift+s` | Switch views. |
-| `statusPosition` | `top-right` | Choose `top-left`, `top-right`, `bottom-left` or `bottom-right`. |
+| `statusPosition` | `top-right` | Start in `top-left`, `top-right`, `bottom-left` or `bottom-right`. |
+| `statusDraggable` | `yes` | Set to `no` to leave all mouse input to mpv. |
+| `statusSnap` | `yes` | Set to `no` for free placement without snapping to edges. |
 | `statusScale` | `1` | Scale the panel from 0.5 to 2, limited by window width. |
 | `statusOpacity` | `93` | Background opacity from 0 to 100 percent. |
 | `statusAccent` | `61E9C3` | Six RGB hex digits for the logo and progress bar. |

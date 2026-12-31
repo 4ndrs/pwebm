@@ -18,15 +18,42 @@ export function loadHelper(
   const messages: string[] = [];
   const overlays: string[] = [];
   let size = { width: 1280, height: 720 };
+  type Pointer = { x: number; y: number };
+  let mouse: Pointer = { x: 0, y: 0 };
+  let follow: (() => void) | undefined;
+  let area: number[] | undefined;
+  let enabled = false;
+  let drag: ((event: { event: "down" | "up" }) => void) | undefined;
   let resize: (() => void) | undefined;
+  let frameTimer: (() => void) | undefined;
+  let now = 0;
   let timeout: (() => void) | undefined;
   let timer: (() => void) | undefined;
   type Response = { status: number; stdout: string };
   const cancellations: unknown[] = [];
   let reply: ((ok: boolean, value?: Response) => void) | undefined;
   const mp = {
+    get_time: () => now,
     get_osd_size: () => size,
+    get_script_name: () => "pwebm_helper",
+    input_set_section_mouse_area(_name: string, ...rect: number[]) { area = rect; },
+    commandv(command: string, _section: string, arg?: string) {
+      if (command === "enable-section") {
+        assert(area, "never enable a full-window binding");
+        assert(!arg?.includes("allow-vo-dragging"));
+        enabled = true;
+      }
+      if (command === "disable-section") enabled = false;
+      return true;
+    },
+    unobserve_property(callback: () => void) {
+      if (callback === follow) follow = undefined;
+    },
     observe_property(property: string, _type: string, callback: () => void) {
+      if (property === "mouse-pos") {
+        follow = callback;
+        return;
+      }
       assert.equal(property, "osd-dimensions");
       resize = callback;
     },
@@ -44,7 +71,11 @@ export function loadHelper(
         Object.assign(defaults, options);
       },
     },
-    add_key_binding(key: string, _name: string, press: () => void) {
+    add_key_binding(key: string | undefined, _name: string, press: () => void, flags?: { complex: boolean }) {
+      if (key === undefined) {
+        if (flags?.complex) drag = press;
+        return;
+      }
       keys.set(key, press);
     },
     get_property(name: string) {
@@ -52,6 +83,7 @@ export function loadHelper(
       throw new Error(name);
     },
     get_property_native(name: string) {
+      if (name === "mouse-pos") return mouse;
       assert.equal(name, "user-data/PureMPV");
       return selection;
     },
@@ -76,12 +108,20 @@ export function loadHelper(
   runInNewContext(readFileSync(script, "utf8"), {
     mp,
     print() {},
-    setTimeout(callback: () => void) {
+    setTimeout(callback: () => void, delay: number) {
+      if (delay < 500) {
+        assert.equal(frameTimer, undefined);
+        frameTimer = callback;
+        return 3;
+      }
       assert.equal(timeout, undefined);
       timeout = callback;
       return 2;
     },
-    clearTimeout() { timeout = undefined; },
+    clearTimeout(id: number) {
+      if (id === 3) frameTimer = undefined;
+      else timeout = undefined;
+    },
     setInterval(callback: () => void) {
       assert.equal(timer, undefined);
       timer = callback;
@@ -93,6 +133,12 @@ export function loadHelper(
   });
   return {
     calls, messages, overlays, cancellations,
+    get area() { return enabled ? area : undefined; },
+    move(x: number, y: number) {
+      mouse = { x, y };
+      follow?.();
+    },
+    button(event: "down" | "up") { drag?.({ event }); },
     resize(width: number, height: number) {
       size = { width, height };
       resize?.();
@@ -101,6 +147,12 @@ export function loadHelper(
       const press = keys.get(key);
       assert(press, `Missing mpv binding: ${key}`);
       press();
+    },
+    advance(seconds: number) {
+      now += seconds;
+      const frame = frameTimer;
+      frameTimer = undefined;
+      frame?.();
     },
     timeout() { timeout?.(); },
     poll() { timer?.(); },

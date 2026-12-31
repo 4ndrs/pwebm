@@ -20,7 +20,6 @@ const drawStatus = (status: ParsedStatus) => {
   const size = mp.get_osd_size();
   const aspect = size?.width && size.height ? size.width / size.height : 16 / 9;
   const width = 270;
-  const margin = 20;
   const active = status.stage !== "IDLE";
   const percent = "percentage" in status && status.percentage !== undefined
     ? Math.max(0, Math.min(100, Math.round(status.percentage))) : undefined;
@@ -32,9 +31,7 @@ const drawStatus = (status: ParsedStatus) => {
   const scale = Math.max(0.5, Math.min(2, options.statusScale));
   const canvasHeight = Math.round(Math.max(720 / scale, (width + margin * 2) / aspect));
   const canvasWidth = Math.round(canvasHeight * aspect);
-  const position = options.statusPosition;
-  const left = /^(top|bottom)-left$/.test(position) ? margin : canvasWidth - margin - width;
-  const top = /^bottom-(left|right)$/.test(position) ? canvasHeight - margin - height : margin;
+  const { left, top } = panelPosition(size, canvasWidth, canvasHeight, width, height);
   const accent = accentColor(options.statusAccent);
   const opacity = Math.max(0, Math.min(100, options.statusOpacity));
   const alpha = ("0" + Math.round(255 * (1 - opacity / 100)).toString(16)).slice(-2);
@@ -83,6 +80,7 @@ const drawStatus = (status: ParsedStatus) => {
 };
 
 const hideStatus = () => {
+  disablePanelInput();
   if (!overlay.data) return;
   overlay.data = "";
   overlay.remove();
