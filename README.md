@@ -22,8 +22,14 @@ Starting with 1.3.0, pwebm includes an optional mpv helper. Install
 [set up the helper](mpv/README.md#installation) in a JavaScript-enabled mpv.
 It uses the same pwebm executable and queue as the terminal.
 
-Press **Ctrl+E** at the start and end of a clip, then **Ctrl+O** for WebM
-or **Ctrl+Shift+O** for MKV. You can keep watching while pwebm encodes.
+Press **Ctrl+E** at the start and end of the clip. To crop, press **C** at
+two opposite corners. Press **Ctrl+O** to queue a WebM or **Ctrl+Shift+O**
+for an MKV. You can keep watching while pwebm encodes.
+
+![Selecting a crop in PureMPV and queuing a WebM with Ctrl+O](docs/media/mpv-crop.webp)
+
+With the helper from `main`, press **Ctrl+S** during an encode to show the
+[draggable progress panel](mpv/README.md#queue-overlay).
 
 If you already use the [standalone helper](https://github.com/4ndrs/pwebm-helper),
 keep your configuration and [replace the existing script](mpv/README.md#installation).
