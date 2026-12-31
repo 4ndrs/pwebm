@@ -64,6 +64,10 @@ function configure(toml: string) {
   writeFileSync(join(dir, "config.toml"), toml);
 }
 
+function passLogEntries() {
+  return readdirSync(home).filter((name) => name.startsWith("pwebm2pass"));
+}
+
 function generatedWebm(directory: string) {
   const files = readdirSync(directory);
   expect(files).toHaveLength(1);
@@ -341,7 +345,7 @@ exec "$REAL_FFMPEG" "$@"
       expect(stderr).toContain("Encoding 5 of 6");
       expect(stderr).toContain("-c:v");
       expect(existsSync(join(home, "pwebm.sock"))).toBe(false);
-      expect(existsSync(join(home, "pwebm2pass-0.log"))).toBe(false);
+      expect(passLogEntries()).toEqual([]);
     });
   }, 30_000);
 
@@ -745,8 +749,10 @@ exec "$REAL_FFMPEG" "$@"
     expectOpusOutput(0.05);
   }, 30_000);
 
-  test("an unlabeled audio filter can emit Opus even with -an", () => {
+  test("an unlabeled audio filter emits Opus even with -an and leaves no pass logs", () => {
     createAudioInput();
+    const unrelated = join(home, "pwebm2pass-0.log");
+    writeFileSync(unrelated, "unrelated log");
     for (const options of [[], ["-an"]]) {
       const encoded = pwebm(
         "-i", "audio.mkv", "-crf", "10", "-sl", "0.05", "audio.webm",
@@ -759,6 +765,8 @@ exec "$REAL_FFMPEG" "$@"
         { codec_name: "opus", nb_read_frames: expect.stringMatching(/^10[01]$/) },
         { codec_name: "vp9", nb_read_frames: "24" },
       ]);
+      expect(passLogEntries()).toEqual(["pwebm2pass-0.log"]);
+      expect(readFileSync(unrelated, "utf8")).toBe("unrelated log");
     }
   }, 30_000);
 
@@ -1019,6 +1027,7 @@ exec "$REAL_FFMPEG" "$@"
       expect(pwebm("-kill").status).toBe(0);
       expect(await main.exited).toBe(0);
       expect(readFileSync(destination, "utf8")).toBe("previous output");
+      expect(passLogEntries()).toEqual([]);
       expect(readdirSync(home).filter((file) => file.startsWith(".pwebm-"))).toEqual([]);
     });
   }, 30_000);
@@ -1184,7 +1193,7 @@ exec "$REAL_FFMPEG" "$@"
     expect(encoded.stderr).toContain(`after ${retries.length + 1} attempts.`);
     expect(existsSync(join(home, "tiny.webm"))).toBe(false);
     expect(existsSync(join(home, "pwebm.sock"))).toBe(false);
-    expect(existsSync(join(home, "pwebm2pass-0.log"))).toBe(false);
+    expect(passLogEntries()).toEqual([]);
   }, 30_000);
 
   test("checks the completed WebM when FFmpeg progress is redirected", () => {
