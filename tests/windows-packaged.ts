@@ -154,13 +154,13 @@ async function checkListener(output: string) {
     release.resolve();
     assert.equal(await main.exited, 0, await errors);
     assert.equal(await errors, "");
+    expectNoInstance(env);
+    verifyVideo(output);
+    verifyVideo(queued);
     const lines = await progress;
     assert.doesNotMatch(lines, /\x1b|━/);
     assert.match(lines, /Encoding 1 of 2: Processing the first pass\r?\n/);
     assert.match(lines, /Encoding 2 of 2: 100%\r?\n$/);
-    expectNoInstance(env);
-    verifyVideo(output);
-    verifyVideo(queued);
   } finally {
     release.resolve();
     server.stop(true);
