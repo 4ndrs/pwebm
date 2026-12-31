@@ -41,6 +41,15 @@ its video directory. Never load a second helper or use your regular queue.
    WebM and H.264 with copied audio in the MKV. This requires libx264.
 3. With a subtitled clip, toggle Ctrl+V and check the WebM. Toggle Ctrl+S
    during a longer encode and check that progress appears and disappears.
+4. Queue another request. Toggle Ctrl+Shift+S to check the waiting count.
+   Resize mpv, seek and change the volume. The panel should stay in the same
+   corner without replacing normal messages. It should disappear at queue
+   exit and stay hidden if you turned it off while a reply was pending.
+5. Drag the panel to the middle. Release near an edge and then near a corner
+   to check the short snap. Resize the window and toggle details. The panel
+   should stay visible and draggable. Hide it during a drag with Ctrl+S.
+   Check that window dragging works outside the panel and in its former
+   position while hidden. Show it again and verify it kept its placement.
    Check playback smoothness separately on real hardware.
 
 ## Windows packaged CLI

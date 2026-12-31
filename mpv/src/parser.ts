@@ -22,23 +22,24 @@ type ParsedStatus =
       percentage?: number | undefined;
     };
 
-const parseStatus = (status: string) => {
+// The CLI can be overridden. Only interpolate validated numbers into ASS.
+const count = (value: unknown) =>
+  typeof value === "number" && isFinite(value) && value >= 1 && Math.floor(value) === value;
+
+const parseStatus = (status: string): ParsedStatus => {
   try {
-    const parsed = JSON.parse(status);
+    const { stage, current, total, tries, percentage } = JSON.parse(status);
+    if (!count(current) || !count(total) || current > total) return { stage: "IDLE" };
+    const progress = typeof percentage === "number" && isFinite(percentage)
+      ? percentage : undefined;
 
-    // just a simple check to make sure the parsed object is valid
-    if (
-      typeof parsed.stage !== "string" ||
-      (parsed.stage !== "IDLE" &&
-        parsed.stage !== "SINGLE-PASS" &&
-        parsed.stage !== "FIRST-PASS" &&
-        parsed.stage !== "SECOND-PASS")
-    ) {
-      throw new Error("Invalid status object");
+    if (stage === "SINGLE-PASS") return { stage, current, total, percentage: progress };
+    if (count(tries)) {
+      if (stage === "FIRST-PASS") return { stage, current, total, tries };
+      if (stage === "SECOND-PASS") return { stage, current, total, tries, percentage: progress };
     }
-
-    return parsed as ParsedStatus;
   } catch {
-    return { stage: "IDLE" } satisfies ParsedStatus;
+    // A partial response must not break the next update.
   }
+  return { stage: "IDLE" };
 };

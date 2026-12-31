@@ -105,103 +105,71 @@ const toggleBurnSubs = () => {
   mp.osd_message(`Burn subtitles: ${options.burnSubs ? "yes" : "no"}`);
 };
 
-type AssertNever = (value: never) => never;
-
-const assertNever: AssertNever = (value) => {
-  throw new Error(`Unexpected value: ${value}`);
-};
-
 let statusCheckerId: number | undefined;
+let lastStatus: ParsedStatus | undefined;
+let pending: unknown;
 
+mp.observe_property("osd-dimensions", "native", () => {
+  if (lastStatus) drawStatus(lastStatus);
+});
+
+// An older status query can finish after a new encode or toggle.
+let generation = 0;
 const registerStatusChecker = () => {
+  generation++;
   if (statusCheckerId !== undefined) {
     return;
   }
 
-  statusCheckerId = setInterval(showStatusInOSD, 500);
+  statusCheckerId = setInterval(pollStatus, 500);
 };
 
 const unregisterStatusChecker = () => {
   clearInterval(statusCheckerId);
-
   statusCheckerId = undefined;
+  if (pending !== undefined) mp.abort_async_command(pending);
+  hideStatus();
+  lastStatus = undefined;
 };
 
-let encodingDetected = false;
-
-const showStatusInOSD = () => {
-  const COLORS = {
-    BLUE: "{\\b1\\c&HF5B158&}",
-    YELLOW: "{\\b1\\c&H059e3ff&}",
-  };
-
-  const process = mp.command_native({
-    name: "subprocess",
-    args: [options.executable, "-status"],
-    capture_stdout: true,
-    capture_stderr: true,
-  });
-
-  if (process.status !== 0) {
-    unregisterStatusChecker();
-
-    if (encodingDetected) {
-      mp.osd_message("All encodings finished!", 3);
-
-      encodingDetected = false;
+const pollStatus = () => {
+  // mpv calls back even after an abort. Wait for that reply before polling again.
+  if (pending !== undefined) return;
+  const started = generation;
+  const timeout = setTimeout(() => {
+    if (statusCheckerId === undefined) return;
+    if (started !== generation) {
+      mp.abort_async_command(pending);
+      return;
     }
-
-    return;
-  }
-
-  encodingDetected = true;
-
-  const status = parseStatus(process.stdout);
-
-  let message: string;
-
-  switch (status.stage) {
-    case "IDLE":
-      message = "Encoder is idling";
-      break;
-    case "SINGLE-PASS":
-      if (status.percentage === undefined) {
-        message = `Encoding ${status.current} of ${status.total}: ${COLORS.BLUE}Processing the single pass`;
-
-        break;
+    mp.osd_message("Encoding status unavailable");
+    unregisterStatusChecker();
+  }, 5000);
+  pending = mp.command_native_async(
+    {
+      name: "subprocess",
+      args: [options.executable, "-status"],
+      capture_stdout: true,
+      capture_stderr: true,
+      playback_only: false,
+    },
+    (ok, result) => {
+      clearTimeout(timeout);
+      pending = undefined;
+      if (started !== generation || statusCheckerId === undefined) return;
+      const process = result as { status: number; stdout: string } | undefined;
+      if (!ok || process?.status !== 0) {
+        if (lastStatus) {
+          const ended = ok && process?.status === 1;
+          mp.osd_message(ended ? "Encoding queue ended" : "Encoding status unavailable", 3);
+        }
+        unregisterStatusChecker();
+        return;
       }
-
-      message = `Encoding ${status.current} of ${status.total}: ${COLORS.BLUE}${status.percentage}%`;
-
-      break;
-    case "FIRST-PASS":
-      message =
-        `Encoding ${status.current} of ${status.total}: ${COLORS.BLUE}Processing the first pass` +
-        (status.tries > 1 ? ` ${COLORS.YELLOW}(try ${status.tries})` : "");
-
-      break;
-    case "SECOND-PASS":
-      if (status.percentage === undefined) {
-        message =
-          `Encoding ${status.current} of ${status.total}: ${COLORS.BLUE}Processing the second pass` +
-          (status.tries > 1 ? ` ${COLORS.YELLOW}(try ${status.tries})` : "");
-
-        break;
-      }
-
-      message =
-        `Encoding ${status.current} of ${status.total}: ${COLORS.BLUE}${status.percentage}%` +
-        (status.tries > 1 ? ` ${COLORS.YELLOW}(try ${status.tries})` : "");
-
-      break;
-    default:
-      assertNever(status);
-  }
-
-  const assStop = mp.get_property("osd-ass-cc/1");
-  const assStart = mp.get_property("osd-ass-cc/0");
-
-  mp.osd_message(assStart + message + assStop, 3);
+      lastStatus = parseStatus(process.stdout);
+      drawStatus(lastStatus);
+    },
+  );
 };
 
 const options = {
@@ -211,12 +179,20 @@ const options = {
   burnSubs: false,
   inputSeeking: false,
   showEncodingStatus: false,
+  statusDetails: false,
+  statusDraggable: true,
+  statusSnap: true,
+  statusPosition: "top-right",
+  statusScale: 1,
+  statusOpacity: 93,
+  statusAccent: "61E9C3",
 
   // keybindings
   keybinding1: "ctrl+o",
   keybinding2: "ctrl+shift+o",
   burnSubsKeybinding: "ctrl+v",
   showEncodingStatusKeybinding: "ctrl+s",
+  statusDetailsKeybinding: "ctrl+shift+s",
 };
 
 mp.options.read_options(options, "pwebm-helper");
@@ -250,6 +226,17 @@ mp.add_key_binding(
     }
   },
 );
+
+mp.add_key_binding(undefined, "drag-status", panelButton, { complex: true });
+
+mp.add_key_binding(options.statusDetailsKeybinding, "status-details", () => {
+  options.statusDetails = !options.statusDetails;
+  if (lastStatus) {
+    drawStatus(lastStatus);
+  } else {
+    mp.osd_message(options.statusDetails ? "Detailed progress" : "Compact progress");
+  }
+});
 
 mp.add_key_binding(options.keybinding1, "pwebm-encode1", () =>
   encode(options.params1),

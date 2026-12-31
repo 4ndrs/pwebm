@@ -51,16 +51,209 @@ test("status is opt-in and reports passes, retries and completion", () => {
     { stage: "SINGLE-PASS", current: 2, total: 2 },
   ];
   for (const snapshot of snapshots) helper.tick(JSON.stringify(snapshot));
+  expect(helper.overlays[0]).toContain("Waiting");
+  expect(helper.overlays[1]).toContain("Pass 1");
+  expect(helper.overlays[2]).toContain("50%");
+  expect(helper.overlays[2]).toContain("Try 2");
+  expect(helper.overlays[3]).toContain("Single pass");
+  expect(helper.overlays[3]).not.toContain("%");
   helper.tick("", 1);
   helper.tick("", 1);
+  expect(helper.overlays.at(-1)).toBe("");
   expect(helper.calls).toHaveLength(5);
   expect(helper.calls[0].args).toEqual(["pwebm", "-status"]);
   expect(helper.messages).toEqual([
     "Show encoding status: yes",
-    "Encoder is idling",
-    "Encoding 1 of 2: Processing the first pass",
-    "Encoding 1 of 2: 50% (try 2)",
-    "Encoding 2 of 2: Processing the single pass",
-    "All encodings finished!",
+    "Encoding queue ended",
   ]);
+});
+
+test("slow status queries stay asynchronous and never overlap", () => {
+  const helper = loadHelper(script, { showEncodingStatus: true });
+  helper.poll();
+  helper.poll();
+  expect(helper.calls).toHaveLength(1);
+  helper.press("ctrl+v");
+  expect(helper.messages).toEqual(["Burn subtitles: yes"]);
+  helper.respond('{"stage":"IDLE"}');
+  helper.poll();
+  expect(helper.calls).toHaveLength(2);
+});
+
+test("late replies cannot stop a new encode or restore a hidden display", () => {
+  const helper = loadHelper(script, { showEncodingStatus: true });
+  helper.poll();
+  helper.press("ctrl+o");
+  helper.respond("", 1);
+  helper.poll();
+  expect(helper.calls).toHaveLength(3);
+  helper.press("ctrl+s");
+  helper.press("ctrl+s");
+  helper.respond("", 1);
+  helper.poll();
+  expect(helper.calls).toHaveLength(4);
+  helper.press("ctrl+s");
+  helper.respond('{"stage":"FIRST-PASS","current":1,"total":1,"tries":1}');
+  expect(helper.messages.at(-1)).toBe("Show encoding status: no");
+  expect(helper.overlays).toHaveLength(0);
+  expect(helper.cancellations).toEqual([1, 1]);
+});
+
+test("unchanged status stays visible without redrawing or replacing normal OSD", () => {
+  const helper = loadHelper(script, { showEncodingStatus: true });
+  const reply = '{"stage":"SECOND-PASS","current":1,"total":4,"tries":1,"percentage":68}';
+  helper.tick(reply);
+  helper.press("ctrl+v");
+  helper.tick(reply);
+  expect(helper.messages).toEqual(["Burn subtitles: yes"]);
+  expect(helper.overlays).toHaveLength(1);
+  expect(helper.overlays[0]).toContain("1 / 4");
+  expect(helper.overlays[0]).toContain("68%");
+  helper.resize(720, 1280);
+  expect(helper.overlays).toHaveLength(2);
+  helper.press("ctrl+s");
+  expect(helper.overlays.at(-1)).toBe("");
+  helper.tick(reply);
+  expect(helper.calls).toHaveLength(2);
+});
+
+test("details show how many requests are waiting without polling again", () => {
+  const helper = loadHelper(script, { showEncodingStatus: true });
+  helper.tick('{"stage":"FIRST-PASS","current":2,"total":5,"tries":2}');
+  helper.press("ctrl+shift+s");
+  const detailed = helper.overlays.at(-1)!;
+  expect(detailed).toContain("3 queued");
+  expect(detailed).toContain("Attempt 2");
+  expect(detailed).not.toContain("%");
+  helper.press("ctrl+shift+s");
+  expect(helper.overlays.at(-1)).toBe(helper.overlays[0]);
+  expect(helper.calls).toHaveLength(1);
+});
+
+test("detailed mode works on startup and distinguishes zero from unknown", () => {
+  const helper = loadHelper(script, { showEncodingStatus: true, statusDetails: true });
+  helper.tick('{"stage":"SINGLE-PASS","current":1,"total":1,"percentage":0}');
+  expect(helper.overlays.at(-1)).toContain("0%");
+  expect(helper.overlays.at(-1)).toContain("0 queued");
+  helper.tick('{"stage":"SINGLE-PASS","current":1,"total":1}');
+  expect(helper.overlays.at(-1)).not.toContain("%");
+});
+
+test("the overlay honors placement and styling options without accepting ASS input", () => {
+  const helper = loadHelper(script, {
+    showEncodingStatus: true, statusPosition: "bottom-left", statusScale: 1.5,
+    statusOpacity: 100, statusAccent: "FF6600",
+  });
+  helper.tick('{"stage":"SINGLE-PASS","current":1,"total":1,"percentage":102}');
+  const overlay = helper.overlays[0];
+  expect(overlay).toContain("100%");
+  expect(overlay).toContain("0066FF");
+  expect(overlay).toContain("pos(20,378)");
+  expect(overlay).toContain("alpha&H00&");
+  helper.tick('{"stage":"SINGLE-PASS","current":"{bad}","total":1}');
+  expect(helper.overlays.at(-1)).not.toContain("{bad}");
+});
+
+test("an unresponsive status command is cancelled and cannot leave stale progress", () => {
+  const helper = loadHelper(script, { showEncodingStatus: true });
+  helper.tick('{"stage":"FIRST-PASS","current":1,"total":1,"tries":1}');
+  helper.poll();
+  helper.timeout();
+  expect(helper.cancellations).toHaveLength(1);
+  helper.respond('{"stage":"SINGLE-PASS","current":1,"total":1}');
+  expect(helper.overlays.at(-1)).toBe("");
+  expect(helper.messages.at(-1)).toBe("Encoding status unavailable");
+});
+
+test("only the visible panel claims clicks and a drag preserves the grab point", () => {
+  const helper = loadHelper(script, { showEncodingStatus: true });
+  const reply = '{"stage":"SINGLE-PASS","current":1,"total":1,"percentage":68}';
+  expect(helper.area).toBeUndefined();
+  helper.tick(reply);
+  expect(helper.area).toEqual([990, 20, 1260, 102]);
+  helper.move(1000, 50);
+  helper.button("down");
+  helper.move(530, 240);
+  helper.button("up");
+  helper.move(1100, 350);
+  helper.tick(reply);
+  expect(helper.overlays.at(-1)).toContain("pos(520,210)");
+  expect(helper.area).toEqual([520, 210, 790, 292]);
+  helper.press("ctrl+s");
+  expect(helper.area).toBeUndefined();
+  helper.press("ctrl+s");
+  helper.tick(reply);
+  expect(helper.area).toEqual([520, 210, 790, 292]);
+  helper.tick("", 1);
+  expect(helper.area).toBeUndefined();
+});
+
+test("releasing near an edge settles just that axis and tracks window size", () => {
+  const helper = loadHelper(script, { showEncodingStatus: true });
+  helper.tick('{"stage":"SINGLE-PASS","current":1,"total":1,"percentage":68}');
+  helper.move(1000, 50);
+  helper.button("down");
+  helper.move(45, 350);
+  helper.button("up");
+  expect(helper.area).toEqual([35, 320, 305, 402]);
+  helper.advance(0.04);
+  expect(helper.area![0]).toBeGreaterThan(20);
+  expect(helper.area![0]).toBeLessThan(35);
+  helper.advance(0.2);
+  expect(helper.area).toEqual([20, 320, 290, 402]);
+  helper.resize(2560, 1440);
+  expect(helper.area).toEqual([40, 640, 580, 804]);
+  helper.move(60, 700);
+  helper.button("down");
+  helper.move(1974, 1270);
+  helper.button("up");
+  helper.advance(0.2);
+  expect(helper.area).toEqual([1980, 1236, 2520, 1400]);
+  helper.press("ctrl+shift+s");
+  expect(helper.area).toEqual([1980, 1180, 2520, 1400]);
+  expect(helper.calls).toHaveLength(1);
+});
+
+test("hiding the panel during a snap or drag releases the mouse and stops redraws", () => {
+  for (const release of [false, true]) {
+    const helper = loadHelper(script, { showEncodingStatus: true });
+    helper.tick('{"stage":"FIRST-PASS","current":1,"total":1,"tries":1}');
+    helper.move(1000, 50);
+    helper.button("down");
+    helper.move(45, 350);
+    if (release) helper.button("up");
+    helper.press("ctrl+s");
+    helper.move(500, 300);
+    helper.advance(0.2);
+    expect(helper.area).toBeUndefined();
+    expect(helper.overlays.at(-1)).toBe("");
+  }
+});
+
+test("mouse controls and magnetic edges can be disabled independently", () => {
+  const reply = '{"stage":"SINGLE-PASS","current":1,"total":1,"percentage":68}';
+  const fixed = loadHelper(script, { showEncodingStatus: true, statusDraggable: false });
+  fixed.tick(reply);
+  expect(fixed.area).toBeUndefined();
+  expect(fixed.overlays).toHaveLength(1);
+  const free = loadHelper(script, { showEncodingStatus: true, statusSnap: false });
+  free.tick(reply);
+  free.move(1000, 50);
+  free.button("down");
+  free.move(45, 350);
+  free.button("up");
+  free.advance(0.2);
+  expect(free.area).toEqual([35, 320, 305, 402]);
+});
+
+test("dragging vertically in a narrow window preserves the configured side", () => {
+  const helper = loadHelper(script, { showEncodingStatus: true, statusPosition: "top-left" });
+  helper.resize(310, 720);
+  helper.tick('{"stage":"FIRST-PASS","current":1,"total":1,"tries":1}');
+  helper.move(50, 50);
+  helper.button("down");
+  helper.move(120, 300);
+  helper.button("up");
+  helper.resize(1280, 720);
+  expect(helper.area).toEqual([20, 270, 290, 338]);
 });

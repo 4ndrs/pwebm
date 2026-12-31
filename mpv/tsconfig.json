@@ -8,5 +8,5 @@
     "newLine": "lf",
     "outFile": "./dist/helper.js"
   },
-  "files": ["src/parser.ts", "src/index.ts"]
+  "files": ["src/parser.ts", "src/position.ts", "src/overlay.ts", "src/index.ts"]
 }

@@ -43,11 +43,42 @@ bindings. Check the marks and crop when you switch files.
 | Ctrl+O | Queue a WebM with your pwebm defaults. |
 | Ctrl+Shift+O | Queue an H.264 MKV at CRF 18. pwebm copies other streams, including audio. |
 | Ctrl+V | Toggle burning subtitles from the input into WebM. |
-| Ctrl+S | Toggle on-screen queue progress. |
+| Ctrl+S | Show or hide queue progress. Hiding it leaves the encodes running. |
+| Ctrl+Shift+S | Switch between compact and detailed progress. |
 
 pwebm uses its [configured output directory](../README.md#usage). Create it
 before encoding. The default is `~/Movies/pwebm` on macOS and `~/Videos/pwebm`
 on Linux. If a clip is missing, check the [pwebm log](../README.md#logging).
+
+## Queue overlay
+
+Press **Ctrl+S** during an encode. The panel shows the current request and
+pass. A retry adds a try number. The bar and percentage appear only when
+the encoder knows the progress of that pass. Press **Ctrl+Shift+S** to see
+how many requests are waiting and the attempt number for two-pass jobs.
+Volume, seek and subtitle messages can still appear while the panel is open.
+
+Left-drag anywhere on the panel to move it. Release near an edge or corner
+to snap into place. Drop it farther away to leave it exactly where you want.
+Dragging the video outside the panel still works as usual. The panel keeps
+its relative position when you resize the window or hide and show progress.
+Restarting mpv restores the configured corner. On builds without mouse area
+support, the panel stays in that corner.
+
+To start with the detailed view in the upper left, add these lines to
+`script-opts/pwebm-helper.conf` and restart mpv.
+
+```ini
+showEncodingStatus=yes
+statusDetails=yes
+statusPosition=top-left
+```
+
+The helper checks at startup, when monitoring is enabled and after either
+encode shortcut. It runs one asynchronous `pwebm -status` at a time and
+only redraws when the panel changes. When the queue stops responding the
+panel closes and polling stops. “Encoding queue ended” does not guarantee
+every output succeeded. Check the [log](../README.md#logging) for failures.
 
 ## Options
 
@@ -70,11 +101,17 @@ params1=--size-limit 6 --extra-params -c:a libopus -b:a 128k
 | `inputSeeking` | `no` | Put marks before the input unless `burnSubs` is enabled. |
 | `showEncodingStatus` | `no` | Poll `pwebm -status` every half second while monitoring the queue. |
 | `showEncodingStatusKeybinding` | `ctrl+s` | Toggle monitoring. |
+| `statusDetails` | `no` | Start in detailed mode when monitoring. |
+| `statusDetailsKeybinding` | `ctrl+shift+s` | Switch views. |
+| `statusPosition` | `top-right` | Start in `top-left`, `top-right`, `bottom-left` or `bottom-right`. |
+| `statusDraggable` | `yes` | Set to `no` to leave all mouse input to mpv. |
+| `statusSnap` | `yes` | Set to `no` for free placement without snapping to edges. |
+| `statusScale` | `1` | Scale the panel from 0.5 to 2, limited by window width. |
+| `statusOpacity` | `93` | Background opacity from 0 to 100 percent. |
+| `statusAccent` | `61E9C3` | Six RGB hex digits for the logo and progress bar. |
 
 Double-quote individual arguments containing spaces. Put `--extra-params`
-last because everything after it goes to FFmpeg. Progress polling can affect
-playback on busy systems. The completion message means the queue stopped
-responding to status requests. Check the log for individual encoding failures.
+last because everything after it goes to FFmpeg. Checking progress still starts a CLI process up to twice a second.
 
 ## Development
 

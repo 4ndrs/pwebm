@@ -145,7 +145,8 @@ async function checkListener(output: string) {
     const status = run([...bun, "-status"]);
     helper.tick(status.stdout);
     assert.deepEqual(helper.calls[1].args, ["pwebm", "-status"]);
-    assert.equal(helper.messages.at(-1), "Encoding 1 of 2: Processing the first pass");
+    assert.match(helper.overlays.at(-1)!, /1 \/ 2/);
+    assert.match(helper.overlays.at(-1)!, /Pass 1 of 2/);
     assert.deepEqual(JSON.parse(status.stdout), {
       stage: "FIRST-PASS", current: 1, total: 2, tries: 1,
     });
