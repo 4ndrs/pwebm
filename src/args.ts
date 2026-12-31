@@ -7,6 +7,7 @@ import {
   MAX_WEBM_ATTEMPTS,
 } from "./constants";
 
+import { safeText } from "./terminal";
 import { config } from "./config";
 import { ipcClient } from "./ipc/client";
 import { ArgsSchema } from "./schema/args";
@@ -35,6 +36,7 @@ const RECOGNIZED_ARGS = [
   "--extra-params",
   "--video-path",
   "--no-log-file",
+  "--progress-details",
 ];
 
 const printUsage = () => {
@@ -76,6 +78,7 @@ Options:
                              WebM encoding stops after at most ${MAX_WEBM_ATTEMPTS} attempts, including the initial encode
   --video-path <path>        The video path where the video files are stored (default is ${config.videoPath})
                              this is overridden if the output file is specified
+  --progress-details         Show codec and encoding settings above terminal progress
   --no-log-file              Don't log to the log file
   -ep, --extra-params <params>
                              The extra parameters to pass to ffmpeg, these will be appended making it
@@ -83,6 +86,7 @@ Options:
                              will be passed as is to ffmpeg
 
 Examples:
+  ${CLI_NAME} --progress-details -i input.mkv clip.webm
   ${CLI_NAME} -i "/tmp/Videos/nijinosaki.mkv" -ss 00:00:02.268 -to 00:00:10.310
   ${CLI_NAME} -i "/tmp/Videos/nijinosaki.mkv" --size-limit 6 -subs --extra-params -map 0:a -c:a libopus -b:a 128k`;
 
@@ -123,7 +127,7 @@ for (let index = 0; index < argv.length; index++) {
   if (arg.startsWith("-") && !RECOGNIZED_ARGS.includes(arg)) {
     printUsage();
 
-    console.error(`Unrecognized argument: ${arg}`);
+    console.error(`Unrecognized argument: ${safeText(arg)}`);
 
     process.exit(1);
   }
@@ -196,7 +200,7 @@ for (let index = 0; index < argv.length; index++) {
       console.error("Only one output file is allowed");
 
       console.debug(
-        `Current output file: ${rawArgs.output.file}, new file: ${arg}`,
+        `Current output file: ${safeText(rawArgs.output.file)}, new file: ${safeText(arg)}`,
       );
 
       process.exit(1);
@@ -335,6 +339,11 @@ for (let index = 0; index < argv.length; index++) {
 
     skipNext();
 
+    continue;
+  }
+
+  if (arg === "--progress-details") {
+    rawArgs.progressDetails = true;
     continue;
   }
 
