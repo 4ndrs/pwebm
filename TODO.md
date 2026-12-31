@@ -1,13 +1,5 @@
 # Development ideas
 
-[GitHub Issues](https://github.com/4ndrs/pwebm/issues) tracks planned work and bugs. These ideas are open for discussion.
+[GitHub Issues](https://github.com/4ndrs/pwebm/issues) tracks planned work and bugs.
 
-## Queue and progress
-
-- Refresh the live terminal count as soon as a request joins the queue. `-status` already reports the new total immediately.
-- Consider a clearer name for `tries` while keeping existing JSON consumers compatible.
-- Explore parallel encodes with independent pass logs, progress and cancellation.
-
-## Encoding
-
-- Evaluate a bitrate safety margin to reduce repeated attempts near the size limit.
+- [Opt-in parallel encoding](https://github.com/4ndrs/pwebm/issues/46). Decide how to report progress and cancel individual requests while preserving queue order when one request uses another’s output.

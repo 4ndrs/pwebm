@@ -136,7 +136,21 @@ During encoding, `current` is the request number starting at 1. `total` counts a
 | `FIRST-PASS` | `current`, `total`, `tries` |
 | `SECOND-PASS` | `current`, `total`, `tries`, optional `percentage` |
 
-`tries` starts at 1 and increases when pwebm retries the same WebM request. Both passes of an attempt share that number. `percentage` describes the current pass and can be absent until FFmpeg reports progress.
+For `FIRST-PASS` and `SECOND-PASS`, read `tries` as the current attempt number. Both passes share that number. Each retry increases it by one, and the next WebM request starts at 1 again.
+
+For example, halfway through the second pass of the first retry, the same request could report this snapshot.
+
+```json
+{
+  "stage": "SECOND-PASS",
+  "tries": 2,
+  "percentage": 50,
+  "total": 2,
+  "current": 1
+}
+```
+
+`percentage` describes the current pass and can be absent until FFmpeg reports progress.
 
 If no main instance is running, `pwebm -status` exits with code 1 and prints no JSON. Scripts should check the exit code before parsing stdout.
 
