@@ -30,6 +30,8 @@ for an MKV. You can keep watching while pwebm encodes.
 
 With pwebm 1.4.0 or later, press **Ctrl+S** during an encode to show the
 [draggable progress panel](mpv/README.md#queue-overlay).
+The current helper briefly shows your setting at the top when you toggle
+progress or press **Ctrl+V** to toggle subtitle burning.
 
 If you already use the [standalone helper](https://github.com/4ndrs/pwebm-helper),
 keep your configuration and [replace the existing script](mpv/README.md#installation).

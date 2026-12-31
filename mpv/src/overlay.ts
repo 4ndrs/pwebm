@@ -6,15 +6,27 @@ const accentColor = (rgb: string) => /^[0-9a-f]{6}$/i.test(rgb)
 const white = "FAF7F1";
 const muted = "D1BFB0";
 
-const roundedBox = (w: number, h: number, radius: number) => {
+const roundedBox = (w: number, h: number, radius: number, circular = false) => {
   const r = Math.min(radius, w / 2, h / 2);
-  return [
-    "m", r, 0, "l", w - r, 0, "b", w, 0, w, 0, w, r,
-    "l", w, h - r, "b", w, h, w, h, w - r, h,
-    "l", r, h, "b", 0, h, 0, h, 0, h - r,
-    "l", 0, r, "b", 0, 0, 0, 0, r, 0,
-  ].join(" ");
+  // Circular caps use the cubic approximation of a quarter circle.
+  // Keep the queue's original corner profile and p1 coordinates.
+  const d = circular ? r * 0.447715 : 0;
+  const path = [
+    "m", r, 0, "l", w - r, 0, "b", w - d, 0, w, d, w, r,
+    "l", w, h - r, "b", w, h - d, w - d, h, w - r, h,
+    "l", r, h, "b", d, h, 0, h - d, 0, h - r,
+    "l", 0, r, "b", 0, d, d, 0, r, 0,
+  ];
+  if (!circular) return path.join(" ");
+  // ASS p4 paths use eighths of a unit. Round ties to even as in the artwork.
+  return path.map(n => {
+    if (typeof n === "string") return n;
+    const units = n * 8;
+    return units % 2 === 0.5 ? Math.floor(units) : Math.round(units);
+  }).join(" ");
 };
+
+let panelBounds: { left: number; right: number; top: number; bottom: number } | undefined;
 
 const drawStatus = (status: ParsedStatus) => {
   const size = mp.get_osd_size();
@@ -77,6 +89,12 @@ const drawStatus = (status: ParsedStatus) => {
   overlay.res_y = canvasHeight;
   overlay.data = data;
   overlay.update();
+  // Normalized bounds also cover fixed panels and players without mouse areas.
+  panelBounds = {
+    left: left / canvasWidth, right: (left + width) / canvasWidth,
+    top: top / canvasHeight, bottom: (top + height) / canvasHeight,
+  };
+  redrawFeedback?.();
 };
 
 const hideStatus = () => {
@@ -84,4 +102,6 @@ const hideStatus = () => {
   if (!overlay.data) return;
   overlay.data = "";
   overlay.remove();
+  panelBounds = undefined;
+  redrawFeedback?.();
 };

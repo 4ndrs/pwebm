@@ -58,7 +58,12 @@ restart mpv. If you linked to the bundled script, just restart mpv.
 
 Press **Ctrl+S** during an encode to show the current clip and pass.
 The progress bar appears when the encoder reports a percentage.
-Volume, seek and subtitle messages still appear as usual.
+**Ctrl+S** and **Ctrl+V** show the new setting in a capsule at the top
+of the window. It drops into place, pauses and slides up after about two
+seconds. Pressing another toggle replaces the message immediately.
+The capsule moves below the panel if needed and leaves mouse input,
+volume, seek and subtitle messages alone. Set `feedbackMotion=no` for a
+stationary message with the same duration.
 
 Press **Ctrl+Shift+S** to see how many clips are waiting and the attempt
 number for two-pass jobs. The compact view also shows retries.
@@ -91,8 +96,10 @@ statusPosition=top-left
 The helper checks at startup, when monitoring is enabled and after either
 encode shortcut. It runs one asynchronous `pwebm -status` at a time and
 only redraws when the panel changes. When the queue stops responding the
-panel closes and polling stops. “Encoding queue ended” does not guarantee
-every output succeeded. Check the [log](../README.md#logging) for failures.
+panel closes and polling stops. **Encoding queue · Ended** means the
+previously monitored queue is gone. **Encoding status · Unavailable** means
+the status check failed or timed out. Neither message confirms that the
+outputs succeeded. Check the [log](../README.md#logging) for failures.
 
 ## Options
 
@@ -115,6 +122,7 @@ params1=--size-limit 6 --extra-params -c:a libopus -b:a 128k
 | `inputSeeking` | `no` | Put marks before the input unless `burnSubs` is enabled. |
 | `showEncodingStatus` | `no` | Poll `pwebm -status` every half second while monitoring the queue. |
 | `showEncodingStatusKeybinding` | `ctrl+s` | Toggle monitoring. |
+| `feedbackMotion` | `yes` | Animate temporary messages. Set to `no` to show and hide them instantly. |
 | `statusDetails` | `no` | Start in detailed mode when monitoring. |
 | `statusDetailsKeybinding` | `ctrl+shift+s` | Switch views. |
 | `statusPosition` | `top-right` | Start in `top-left`, `top-right`, `bottom-left` or `bottom-right`. |
@@ -122,7 +130,7 @@ params1=--size-limit 6 --extra-params -c:a libopus -b:a 128k
 | `statusSnap` | `yes` | Set to `no` for free placement without snapping to edges. |
 | `statusScale` | `1` | Scale the panel from 0.5 to 2, limited by window width. |
 | `statusOpacity` | `93` | Background opacity from 0 to 100 percent. |
-| `statusAccent` | `61E9C3` | Six RGB hex digits for the logo and progress bar. |
+| `statusAccent` | `61E9C3` | Six RGB hex digits for the logo, progress bar and active feedback. |
 
 Double-quote individual arguments containing spaces. Put `--extra-params`
 last because everything after it goes to FFmpeg. Checking progress still starts a CLI process up to twice a second.

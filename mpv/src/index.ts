@@ -102,7 +102,7 @@ const encode = (params: string) => {
 const toggleBurnSubs = () => {
   options.burnSubs = !options.burnSubs;
 
-  mp.osd_message(`Burn subtitles: ${options.burnSubs ? "yes" : "no"}`);
+  showFeedback("Burn subtitles", options.burnSubs ? "On" : "Off");
 };
 
 let statusCheckerId: number | undefined;
@@ -111,6 +111,7 @@ let pending: unknown;
 
 mp.observe_property("osd-dimensions", "native", () => {
   if (lastStatus) drawStatus(lastStatus);
+  else redrawFeedback?.();
 });
 
 // An older status query can finish after a new encode or toggle.
@@ -142,7 +143,7 @@ const pollStatus = () => {
       mp.abort_async_command(pending);
       return;
     }
-    mp.osd_message("Encoding status unavailable");
+    showFeedback("Encoding status", "Unavailable");
     unregisterStatusChecker();
   }, 5000);
   pending = mp.command_native_async(
@@ -157,13 +158,15 @@ const pollStatus = () => {
       clearTimeout(timeout);
       pending = undefined;
       if (started !== generation || statusCheckerId === undefined) return;
-      const process = result as { status: number; stdout: string } | undefined;
+      const process = result as { status: number; stdout: string; stderr: string } | undefined;
       if (!ok || process?.status !== 0) {
-        if (lastStatus) {
-          const ended = ok && process?.status === 1;
-          mp.osd_message(ended ? "Encoding queue ended" : "Encoding status unavailable", 3);
-        }
+        // Exit 1 also covers IPC errors. Only the missing socket means the queue ended.
+        const absent = ok && process?.status === 1 &&
+          /^No current main instance running\s*$/.test(process.stderr);
+        const monitored = !!lastStatus;
         unregisterStatusChecker();
+        if (!absent) showFeedback("Encoding status", "Unavailable");
+        else if (monitored) showFeedback("Encoding queue", "Ended");
         return;
       }
       lastStatus = parseStatus(process.stdout);
@@ -179,6 +182,7 @@ const options = {
   burnSubs: false,
   inputSeeking: false,
   showEncodingStatus: false,
+  feedbackMotion: true,
   statusDetails: false,
   statusDraggable: true,
   statusSnap: true,
@@ -215,15 +219,12 @@ mp.add_key_binding(
   () => {
     options.showEncodingStatus = !options.showEncodingStatus;
 
-    mp.osd_message(
-      "Show encoding status: " + (options.showEncodingStatus ? "yes" : "no"),
-    );
-
     if (options.showEncodingStatus) {
       registerStatusChecker();
     } else {
       unregisterStatusChecker();
     }
+    showFeedback("Encoding status", options.showEncodingStatus ? "On" : "Off");
   },
 );
 
@@ -234,7 +235,7 @@ mp.add_key_binding(options.statusDetailsKeybinding, "status-details", () => {
   if (lastStatus) {
     drawStatus(lastStatus);
   } else {
-    mp.osd_message(options.statusDetails ? "Detailed progress" : "Compact progress");
+    showFeedback("Progress", options.statusDetails ? "Detailed" : "Compact");
   }
 });
 
