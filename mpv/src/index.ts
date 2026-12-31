@@ -1,5 +1,3 @@
-import { parser } from "./parser";
-
 interface PureMPVData {
   cropbox: {
     w: number | null;
@@ -76,7 +74,7 @@ const encode = (params: string) => {
     command.push("-subs");
   }
 
-  // burning the subs needs output seeking, otherwise they will be de-synced
+  // Burned subtitles always use output seeking in the helper.
   if (options.inputSeeking && !options.burnSubs) {
     command.push(...timestampsArray);
     command.push("-i", path);
@@ -158,7 +156,7 @@ const showStatusInOSD = () => {
 
   encodingDetected = true;
 
-  const status = parser.parseStatus(process.stdout);
+  const status = parseStatus(process.stdout);
 
   let message: string;
 

@@ -21,6 +21,28 @@ That keeps configuration, logs, sockets, pass files and output separate from
 a running copy of pwebm. The Unix suite skips Windows because it uses FIFOs
 and TMPDIR alone cannot isolate a Windows named pipe.
 
+## mpv helper
+
+Run `bun run build:helper` and `bun test tests/helper.test.ts` from the root.
+CI rebuilds the script and checks for a clean diff. The binding tests run the
+distributed script in a JavaScript VM with simulated mpv properties and timers.
+They cover WebM and MKV arguments, marks, cropping, toggles, retries and queue
+completion. The packaged CLI check loads the installed helper, submits its
+arguments to a private queue and feeds the actual status response back to it.
+
+For a real player check, use a temporary home, working directory and TMPDIR
+on Linux or macOS. Put only PureMPV and the candidate `pwebm-helper.js` in
+a private mpv configuration. Point the helper at the candidate CLI and create
+its video directory. Never load a second helper or use your regular queue.
+
+1. Open a synthetic clip with audio. Mark one second with Ctrl+E and select
+   a crop with C. Press Ctrl+O and Ctrl+Shift+O.
+2. Check both outputs with FFprobe. Verify dimensions, duration, VP9 in the
+   WebM and H.264 with copied audio in the MKV. This requires libx264.
+3. With a subtitled clip, toggle Ctrl+V and check the WebM. Toggle Ctrl+S
+   during a longer encode and check that progress appears and disappears.
+   Check playback smoothness separately on real hardware.
+
 ## Windows packaged CLI
 
 From the repository root on Windows, with Bun 1.5.0, Node.js and npm,

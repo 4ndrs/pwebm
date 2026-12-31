@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { loadHelper } from "./mpv";
 
 const windows = process.platform === "win32";
 const root = mkdtempSync(join(windows ? tmpdir() : "/tmp", "pwebm checks "));
 const cli = join(root, "node_modules", "pwebm", "pwebm");
+const helperScript = join(root, "node_modules", "pwebm", "pwebm-helper.js");
 const env = {
   PATH: process.env.PATH,
   SystemRoot: process.env.SystemRoot,
@@ -41,6 +43,8 @@ try {
   assert.match(archive, /^pwebm-[\w.-]+\.tgz$/);
   writeFileSync(join(root, "package.json"), "{}");
   run([...npm, "install", "--ignore-scripts", "--no-audit", "--no-fund", archive]);
+
+  assert.deepEqual(readFileSync(helperScript), readFileSync(join(import.meta.dir, "..", "pwebm-helper.js")));
 
   if (windows) {
     // -i without a value never contacts a queue, even in older packages.
@@ -125,8 +129,24 @@ async function checkListener(output: string) {
     expectNoInstance(isolated);
 
     const queued = "queued " + output;
-    run([...bun, "-i", "input clip.mkv", queued]);
-    assert.deepEqual(JSON.parse(run([...bun, "-status"]).stdout), {
+    // Route the installed helper's shortcuts to this isolated CLI, never to PATH.
+    const helper = loadHelper(
+      helperScript,
+      { params1: `"${queued}"`, showEncodingStatus: true },
+      "input clip.mkv",
+      {
+        timestamps: { start: null, end: null },
+        cropbox: { w: null, h: null, x: null, y: null },
+      },
+    );
+    helper.press("ctrl+o");
+    assert.deepEqual(helper.calls[0].args, ["pwebm", "-i", "input clip.mkv", queued]);
+    run([...bun, ...helper.calls[0].args.slice(1)]);
+    const status = run([...bun, "-status"]);
+    helper.tick(status.stdout);
+    assert.deepEqual(helper.calls[1].args, ["pwebm", "-status"]);
+    assert.equal(helper.messages.at(-1), "Encoding 1 of 2: Processing the first pass");
+    assert.deepEqual(JSON.parse(status.stdout), {
       stage: "FIRST-PASS", current: 1, total: 2, tries: 1,
     });
     release.resolve();

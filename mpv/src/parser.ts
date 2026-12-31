@@ -42,7 +42,3 @@ const parseStatus = (status: string) => {
     return { stage: "IDLE" } satisfies ParsedStatus;
   }
 };
-
-export const parser = {
-  parseStatus,
-};
