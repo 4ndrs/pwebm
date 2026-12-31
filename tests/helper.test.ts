@@ -290,13 +290,30 @@ function capsuleTop(helper: ReturnType<typeof loadHelper>) {
   return Number(helper.feedback.at(-1)?.split("\n")[1]?.match(/pos\([^,]+,([-.\d]+)\)/)?.[1]);
 }
 
+test("feedback moves in small steps even when sampled at movie frame rates", () => {
+  for (const fps of [24, 30]) {
+    const helper = loadHelper(script);
+    helper.press("ctrl+v");
+    // Only the part below the top edge of the video is visible.
+    const bottom = () => Math.max(0, capsuleTop(helper) + 56);
+    let previous = bottom();
+    for (let frame = 1; frame <= 2 * fps; frame++) {
+      helper.advance(1 / fps);
+      const current = helper.feedback.at(-1) ? bottom() : 0;
+      // Never skip more than a quarter of the trip in one video frame.
+      expect(Math.abs(current - previous)).toBeLessThanOrEqual(21);
+      previous = current;
+    }
+  }
+});
+
 test("feedback springs in, rests without redrawing, then slides up and stops", () => {
   const helper = loadHelper(script);
   helper.press("ctrl+v");
   expect(capsuleTop(helper)).toBeLessThan(0);
-  helper.advance(0.16);
+  helper.advance(0.32);
   expect(capsuleTop(helper)).toBeGreaterThan(28);
-  helper.advance(0.3);
+  helper.advance(0.18);
   expect(capsuleTop(helper)).toBe(28);
   const frames = helper.feedback.length;
   helper.advance(1);
@@ -371,4 +388,21 @@ test("repeated toggles replace visible feedback in place without an old exit", (
   expect(helper.pendingTimers).toBe(1);
   helper.advance(1.6);
   expect(helper.pendingTimers).toBe(0);
+});
+
+test("replacing feedback mid-flight continues from its visible position", () => {
+  for (const time of [0.1, 1.9]) {
+    const helper = loadHelper(script);
+    helper.press("ctrl+v");
+    helper.advance(time);
+    const top = capsuleTop(helper);
+    expect(top).toBeLessThan(28);
+    helper.press("ctrl+v");
+    expect(helper.feedback.at(-1)).toMatch(/Burn subtitles[\s\S]*}Off$/);
+    expect(capsuleTop(helper)).toBe(top);
+    helper.advance(0.5);
+    expect(capsuleTop(helper)).toBe(28);
+    helper.advance(1.6);
+    expect(helper.pendingTimers).toBe(0);
+  }
 });

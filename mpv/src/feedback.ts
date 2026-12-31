@@ -6,6 +6,8 @@ type FeedbackValue = "On" | "Off" | "Ended" | "Unavailable" | "Detailed" | "Comp
 
 let redrawFeedback: (() => void) | undefined;
 let feedbackTimer: number | undefined;
+const hiddenOffset = -94;
+let feedbackOffset = hiddenOffset;
 
 const showFeedback = (title: FeedbackTitle, value: FeedbackValue) => {
   const chip = { On: 54, Off: 54, Ended: 84, Unavailable: 138, Detailed: 108, Compact: 108 }[value];
@@ -53,9 +55,13 @@ const showFeedback = (title: FeedbackTitle, value: FeedbackValue) => {
   box(width - chip - 10, 10, chip, 36, 18, color);
   add(width - chip / 2 - 10, 28, ink, "\\an5\\fnArial\\b1\\fs21\\fsp0}" + value);
 
-  const entering = feedbackTimer === undefined;
+  // A new setting can arrive while the previous capsule is still moving.
+  const from = feedbackOffset;
+  const travel = 0.32;
+  const rise = from < 0 ? travel : 0;
+  const bounce = from < 0 ? Math.min(5, -from / 10) : from;
+  const settle = 0.16;
   if (feedbackTimer !== undefined) clearTimeout(feedbackTimer);
-  let offset = 0;
   redrawFeedback = () => {
     const size = mp.get_osd_size();
     const aspect = size?.width && size.height ? size.width / size.height : 16 / 9;
@@ -72,7 +78,7 @@ const showFeedback = (title: FeedbackTitle, value: FeedbackValue) => {
       top = edge + margin;
       clip = "\\clip(0," + edge + "," + canvas + "," + height + ")";
     }
-    top += Math.round(offset);
+    top += feedbackOffset;
     const data = lines.map(line =>
       "{\\pos(" + (left + line.x) + "," + (top + line.y) + ")" + clip + line.body).join("\n");
     if (data === capsule.data && capsule.res_x === canvas && capsule.res_y === height) return;
@@ -89,25 +95,30 @@ const showFeedback = (title: FeedbackTitle, value: FeedbackValue) => {
       feedbackTimer = undefined;
       redrawFeedback = undefined;
       capsule.data = "";
-      capsule.remove();
+      feedbackOffset = hiddenOffset;
+      // Clear all events, but keep the libass font cache for the next shortcut.
+      capsule.update();
       return;
     }
-    offset = 0;
+    let offset = 0;
     let delay = 2 - elapsed;
     if (options.feedbackMotion) {
-      if (entering && elapsed < 0.36) {
-        // Damped spring with zero initial velocity and about five units of overshoot.
-        const t = elapsed * 19;
-        offset = -104 * Math.exp(-18 * elapsed) * (Math.cos(t) + 18 / 19 * Math.sin(t));
+      // mpv normally presents overlays with video frames. Spread the travel
+      // over several frames even at 24 fps, with a small spring at the end.
+      if (elapsed < rise) {
+        offset = from + (bounce - from) * Math.sin(elapsed / rise * Math.PI / 2);
         delay = 0.016;
-      } else if (elapsed < 1.8) {
-        delay = 1.8 - elapsed;
+      } else if (bounce && elapsed < rise + settle) {
+        offset = bounce * (1 + Math.cos((elapsed - rise) / settle * Math.PI)) / 2;
+        delay = 0.016;
+      } else if (elapsed < 2 - travel) {
+        delay = 2 - travel - elapsed;
       } else {
-        const t = (elapsed - 1.8) / 0.2;
-        offset = -104 * t * t;
+        offset = hiddenOffset * (1 - Math.sin((2 - elapsed) / travel * Math.PI / 2));
         delay = 0.016;
       }
     }
+    feedbackOffset = Math.round(offset);
     redrawFeedback?.();
     feedbackTimer = setTimeout(step, Math.ceil(delay * 1000));
   };

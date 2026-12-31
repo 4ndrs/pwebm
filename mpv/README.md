@@ -60,7 +60,9 @@ Press **Ctrl+S** during an encode to show the current clip and pass.
 The progress bar appears when the encoder reports a percentage.
 **Ctrl+S** and **Ctrl+V** show the new setting in a capsule at the top
 of the window. It drops into place, pauses and slides up after about two
-seconds. Pressing another toggle replaces the message immediately.
+seconds. Pressing another toggle replaces the message immediately and
+continues the motion from its current position. During playback mpv
+usually draws the capsule at the video frame rate.
 The capsule moves below the panel if needed and leaves mouse input,
 volume, seek and subtitle messages alone. Set `feedbackMotion=no` for a
 stationary message with the same duration.
