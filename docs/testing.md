@@ -27,8 +27,9 @@ Run `bun run build:helper` and `bun test tests/helper.test.ts` from the root.
 CI rebuilds the script and checks for a clean diff. The binding tests run the
 distributed script in a JavaScript VM with simulated mpv properties and timers.
 They cover WebM and MKV arguments, marks, cropping, toggles, retries and queue
-completion. The packaged CLI check loads the installed helper, submits its
-arguments to a private queue and feeds the actual status response back to it.
+completion, including temporary feedback, timing and late replies.
+The packaged CLI check loads the installed helper, submits its
+arguments to a private queue and feeds both active and stopped queue responses back to it.
 
 For a real player check, use a temporary home, working directory and TMPDIR
 on Linux or macOS. Put only PureMPV and the candidate `pwebm-helper.js` in
@@ -51,6 +52,17 @@ its video directory. Never load a second helper or use your regular queue.
    Check that window dragging works outside the panel and in its former
    position while hidden. Show it again and verify it kept its placement.
    Check playback smoothness separately on real hardware.
+6. Drag the panel to the top center. Tap Ctrl+V repeatedly while resizing.
+   Check both overlays stay the same size in windowed and fullscreen playback.
+   Shrink the window until they need to scale down, then enlarge it again.
+   Check the drag area still matches the panel. The latest setting should
+   settle clear of the panel, stay still, then
+   slide up without crossing the panel. Drag the video through the message
+   and check that the panel stays put. Repeat with `feedbackMotion=no` and
+   check that messages appear and disappear without sliding.
+7. Let a monitored queue finish and check for **Ended**. In the private
+   configuration, try a missing executable and enable monitoring to check
+   for **Unavailable**. Neither message should report encoding success.
 
 ## Windows packaged CLI
 

@@ -6,19 +6,42 @@ const accentColor = (rgb: string) => /^[0-9a-f]{6}$/i.test(rgb)
 const white = "FAF7F1";
 const muted = "D1BFB0";
 
-const roundedBox = (w: number, h: number, radius: number) => {
+const roundedBox = (w: number, h: number, radius: number, circular = false) => {
   const r = Math.min(radius, w / 2, h / 2);
-  return [
-    "m", r, 0, "l", w - r, 0, "b", w, 0, w, 0, w, r,
-    "l", w, h - r, "b", w, h, w, h, w - r, h,
-    "l", r, h, "b", 0, h, 0, h, 0, h - r,
-    "l", 0, r, "b", 0, 0, 0, 0, r, 0,
-  ].join(" ");
+  // Circular caps use the cubic approximation of a quarter circle.
+  // Keep the queue's original corner profile and p1 coordinates.
+  const d = circular ? r * 0.447715 : 0;
+  const path = [
+    "m", r, 0, "l", w - r, 0, "b", w - d, 0, w, d, w, r,
+    "l", w, h - r, "b", w, h - d, w - d, h, w - r, h,
+    "l", r, h, "b", d, h, 0, h - d, 0, h - r,
+    "l", 0, r, "b", 0, d, d, 0, r, 0,
+  ];
+  if (!circular) return path.join(" ");
+  // ASS p4 paths use eighths of a unit. Round ties to even as in the artwork.
+  return path.map(n => {
+    if (typeof n === "string") return n;
+    const units = n * 8;
+    return units % 2 === 0.5 ? Math.floor(units) : Math.round(units);
+  }).join(" ");
 };
+
+// One ASS unit is one logical screen pixel unless the overlay would not fit.
+let displayScale = 1;
+const overlayCanvas = (size: mp.OSDSize | undefined, minWidth: number, minHeight: number, scale = 1) => {
+  const width = size?.width || 1280;
+  const height = size?.height || 720;
+  const unitsPerPixel = Math.max(1 / (displayScale * scale), minWidth / width, minHeight / height);
+  return {
+    width: Math.round(width * unitsPerPixel),
+    height: Math.round(height * unitsPerPixel),
+  };
+};
+
+let panelBounds: { left: number; right: number; top: number; bottom: number } | undefined;
 
 const drawStatus = (status: ParsedStatus) => {
   const size = mp.get_osd_size();
-  const aspect = size?.width && size.height ? size.width / size.height : 16 / 9;
   const width = 270;
   const active = status.stage !== "IDLE";
   const percent = "percentage" in status && status.percentage !== undefined
@@ -27,10 +50,9 @@ const drawStatus = (status: ParsedStatus) => {
   const body = percent === undefined ? 68 : 82;
   const height = body + (details ? 28 : 0);
 
-  // Use a virtual canvas so text and drawings scale together, even in portrait.
   const scale = Math.max(0.5, Math.min(2, options.statusScale));
-  const canvasHeight = Math.round(Math.max(720 / scale, (width + margin * 2) / aspect));
-  const canvasWidth = Math.round(canvasHeight * aspect);
+  const { width: canvasWidth, height: canvasHeight } =
+    overlayCanvas(size, width + margin * 2, height + margin * 2, scale);
   const { left, top } = panelPosition(size, canvasWidth, canvasHeight, width, height);
   const accent = accentColor(options.statusAccent);
   const opacity = Math.max(0, Math.min(100, options.statusOpacity));
@@ -77,6 +99,12 @@ const drawStatus = (status: ParsedStatus) => {
   overlay.res_y = canvasHeight;
   overlay.data = data;
   overlay.update();
+  // Normalized bounds also cover fixed panels and players without mouse areas.
+  panelBounds = {
+    left: left / canvasWidth, right: (left + width) / canvasWidth,
+    top: top / canvasHeight, bottom: (top + height) / canvasHeight,
+  };
+  redrawFeedback?.();
 };
 
 const hideStatus = () => {
@@ -84,4 +112,6 @@ const hideStatus = () => {
   if (!overlay.data) return;
   overlay.data = "";
   overlay.remove();
+  panelBounds = undefined;
+  redrawFeedback?.();
 };

@@ -89,6 +89,7 @@ function expectNoInstance(statusEnv: typeof env) {
   assert.equal(result.exitCode, 1);
   assert.equal(result.stdout.toString(), "");
   assert.match(result.stderr.toString(), /^No current main instance running\r?\n$/);
+  return { stdout: result.stdout.toString(), status: result.exitCode, stderr: result.stderr.toString() };
 }
 
 async function checkListener(output: string) {
@@ -153,7 +154,10 @@ async function checkListener(output: string) {
     release.resolve();
     assert.equal(await main.exited, 0, await errors);
     assert.equal(await errors, "");
-    expectNoInstance(env);
+    const stopped = expectNoInstance(env);
+    helper.tick(stopped.stdout, stopped.status, stopped.stderr);
+    assert.equal(helper.overlays.at(-1), "");
+    assert.match(helper.feedback.at(-1)!, /Encoding queue[\s\S]*}Ended$/);
     verifyVideo(output);
     verifyVideo(queued);
   } finally {

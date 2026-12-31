@@ -17,6 +17,7 @@ export function loadHelper(
   const calls: { name: string; args: string[]; detach?: boolean }[] = [];
   const messages: string[] = [];
   const overlays: string[] = [];
+  const feedback: string[] = [];
   let size = { width: 1280, height: 720 };
   type Pointer = { x: number; y: number };
   let mouse: Pointer = { x: 0, y: 0 };
@@ -25,11 +26,13 @@ export function loadHelper(
   let enabled = false;
   let drag: ((event: { event: "down" | "up" }) => void) | undefined;
   let resize: (() => void) | undefined;
-  let frameTimer: (() => void) | undefined;
+  let scale: ((name: string, value: number | undefined) => void) | undefined;
+  let feedbackSize: number[] | undefined;
+  const timers = new Map<number, { due: number; callback: () => void }>();
+  let nextTimer = 1;
   let now = 0;
-  let timeout: (() => void) | undefined;
   let timer: (() => void) | undefined;
-  type Response = { status: number; stdout: string };
+  type Response = { status: number; stdout: string; stderr: string };
   const cancellations: unknown[] = [];
   let reply: ((ok: boolean, value?: Response) => void) | undefined;
   const mp = {
@@ -50,6 +53,10 @@ export function loadHelper(
       if (callback === follow) follow = undefined;
     },
     observe_property(property: string, _type: string, callback: () => void) {
+      if (property === "display-hidpi-scale") {
+        scale = callback;
+        return;
+      }
       if (property === "mouse-pos") {
         follow = callback;
         return;
@@ -59,10 +66,15 @@ export function loadHelper(
     },
     create_osd_overlay(format: string) {
       assert.equal(format, "ass-events");
+      let history: string[] | undefined;
       return {
-        data: "",
-        update() { overlays.push(this.data); },
-        remove() { overlays.push(""); },
+        data: "", res_x: 0, res_y: 0,
+        update() {
+          history ??= this.data.includes("PWEBM") ? overlays : feedback;
+          if (history === feedback) feedbackSize = [this.res_x, this.res_y];
+          history.push(this.data);
+        },
+        remove() { history?.push(""); },
       };
     },
     options: {
@@ -109,19 +121,11 @@ export function loadHelper(
     mp,
     print() {},
     setTimeout(callback: () => void, delay: number) {
-      if (delay < 500) {
-        assert.equal(frameTimer, undefined);
-        frameTimer = callback;
-        return 3;
-      }
-      assert.equal(timeout, undefined);
-      timeout = callback;
-      return 2;
+      const id = ++nextTimer;
+      timers.set(id, { due: now + delay / 1000, callback });
+      return id;
     },
-    clearTimeout(id: number) {
-      if (id === 3) frameTimer = undefined;
-      else timeout = undefined;
-    },
+    clearTimeout(id: number) { timers.delete(id); },
     setInterval(callback: () => void) {
       assert.equal(timer, undefined);
       timer = callback;
@@ -132,8 +136,11 @@ export function loadHelper(
     },
   });
   return {
-    calls, messages, overlays, cancellations,
+    calls, messages, overlays, feedback, cancellations,
+    get pendingTimers() { return timers.size; },
     get area() { return enabled ? area : undefined; },
+    get feedbackSize() { return feedbackSize; },
+    displayScale(value?: number) { scale?.("display-hidpi-scale", value); },
     move(x: number, y: number) {
       mouse = { x, y };
       follow?.();
@@ -150,20 +157,19 @@ export function loadHelper(
     },
     advance(seconds: number) {
       now += seconds;
-      const frame = frameTimer;
-      frameTimer = undefined;
-      frame?.();
+      for (const [id, timer] of [...timers]) {
+        if (timer.due <= now && timers.delete(id)) timer.callback();
+      }
     },
-    timeout() { timeout?.(); },
     poll() { timer?.(); },
-    respond(stdout: string, status = 0) {
+    respond(stdout: string, status = 0, stderr = "") {
       const callback = reply;
       reply = undefined;
-      callback?.(true, { stdout, status });
+      callback?.(true, { stdout, status, stderr });
     },
-    tick(stdout: string, status = 0) {
+    tick(stdout: string, status = 0, stderr = "") {
       timer?.();
-      this.respond(stdout, status);
+      this.respond(stdout, status, stderr);
     },
   };
 }

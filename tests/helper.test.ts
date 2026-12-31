@@ -36,7 +36,10 @@ test("subtitle toggle switches input seeking to output seeking and back", () => 
   expect(helper.calls[0].args).toEqual(["/my tools/pwebm", ...marks, ...input, ...rest]);
   expect(helper.calls[1].args).toEqual(["/my tools/pwebm", "-subs", ...input, ...marks, ...rest]);
   expect(helper.calls[2].args).toEqual(helper.calls[0].args);
-  expect(helper.messages).toEqual(["Burn subtitles: yes", "Burn subtitles: no"]);
+  expect(helper.messages).toEqual([]);
+  expect(helper.feedback[0]).toMatch(/Burn subtitles[\s\S]*}On$/);
+  expect(helper.feedback.at(-1)).toMatch(/Burn subtitles[\s\S]*}Off$/);
+  expect(helper.area).toBeUndefined();
 });
 
 test("status is opt-in and reports passes, retries and completion", () => {
@@ -57,15 +60,14 @@ test("status is opt-in and reports passes, retries and completion", () => {
   expect(helper.overlays[2]).toContain("Try 2");
   expect(helper.overlays[3]).toContain("Single pass");
   expect(helper.overlays[3]).not.toContain("%");
-  helper.tick("", 1);
-  helper.tick("", 1);
+  helper.tick("", 1, "No current main instance running\n");
+  helper.tick("", 1, "No current main instance running\n");
   expect(helper.overlays.at(-1)).toBe("");
   expect(helper.calls).toHaveLength(5);
   expect(helper.calls[0].args).toEqual(["pwebm", "-status"]);
-  expect(helper.messages).toEqual([
-    "Show encoding status: yes",
-    "Encoding queue ended",
-  ]);
+  expect(helper.feedback[0]).toMatch(/Encoding status[\s\S]*}On$/);
+  expect(helper.feedback.at(-1)).toMatch(/Encoding queue[\s\S]*}Ended$/);
+  expect(helper.messages).toEqual([]);
 });
 
 test("slow status queries stay asynchronous and never overlap", () => {
@@ -74,7 +76,7 @@ test("slow status queries stay asynchronous and never overlap", () => {
   helper.poll();
   expect(helper.calls).toHaveLength(1);
   helper.press("ctrl+v");
-  expect(helper.messages).toEqual(["Burn subtitles: yes"]);
+  expect(helper.feedback.at(-1)).toContain("Burn subtitles");
   helper.respond('{"stage":"IDLE"}');
   helper.poll();
   expect(helper.calls).toHaveLength(2);
@@ -94,7 +96,7 @@ test("late replies cannot stop a new encode or restore a hidden display", () => 
   expect(helper.calls).toHaveLength(4);
   helper.press("ctrl+s");
   helper.respond('{"stage":"FIRST-PASS","current":1,"total":1,"tries":1}');
-  expect(helper.messages.at(-1)).toBe("Show encoding status: no");
+  expect(helper.feedback.at(-1)).toMatch(/Encoding status[\s\S]*}Off$/);
   expect(helper.overlays).toHaveLength(0);
   expect(helper.cancellations).toEqual([1, 1]);
 });
@@ -105,7 +107,7 @@ test("unchanged status stays visible without redrawing or replacing normal OSD",
   helper.tick(reply);
   helper.press("ctrl+v");
   helper.tick(reply);
-  expect(helper.messages).toEqual(["Burn subtitles: yes"]);
+  expect(helper.feedback.at(-1)).toContain("Burn subtitles");
   expect(helper.overlays).toHaveLength(1);
   expect(helper.overlays[0]).toContain("1 / 4");
   expect(helper.overlays[0]).toContain("68%");
@@ -158,11 +160,11 @@ test("an unresponsive status command is cancelled and cannot leave stale progres
   const helper = loadHelper(script, { showEncodingStatus: true });
   helper.tick('{"stage":"FIRST-PASS","current":1,"total":1,"tries":1}');
   helper.poll();
-  helper.timeout();
+  helper.advance(5);
   expect(helper.cancellations).toHaveLength(1);
   helper.respond('{"stage":"SINGLE-PASS","current":1,"total":1}');
   expect(helper.overlays.at(-1)).toBe("");
-  expect(helper.messages.at(-1)).toBe("Encoding status unavailable");
+  expect(helper.feedback.at(-1)).toContain("Unavailable");
 });
 
 test("only the visible panel claims clicks and a drag preserves the grab point", () => {
@@ -184,7 +186,7 @@ test("only the visible panel claims clicks and a drag preserves the grab point",
   helper.press("ctrl+s");
   helper.tick(reply);
   expect(helper.area).toEqual([520, 210, 790, 292]);
-  helper.tick("", 1);
+  helper.tick("", 1, "No current main instance running\n");
   expect(helper.area).toBeUndefined();
 });
 
@@ -202,6 +204,8 @@ test("releasing near an edge settles just that axis and tracks window size", () 
   helper.advance(0.2);
   expect(helper.area).toEqual([20, 320, 290, 402]);
   helper.resize(2560, 1440);
+  expect(helper.area).toEqual([20, 681, 290, 763]);
+  helper.displayScale(2);
   expect(helper.area).toEqual([40, 640, 580, 804]);
   helper.move(60, 700);
   helper.button("down");
@@ -256,4 +260,193 @@ test("dragging vertically in a narrow window preserves the configured side", () 
   helper.button("up");
   helper.resize(1280, 720);
   expect(helper.area).toEqual([20, 270, 290, 338]);
+});
+
+test("an absent queue at startup is quiet, a failed query is unavailable", () => {
+  const helper = loadHelper(script, { showEncodingStatus: true });
+  helper.tick("", 1, "No current main instance running\n");
+  expect(helper.feedback).toEqual([]);
+  helper.press("ctrl+o");
+  helper.tick('{"stage":"IDLE"}');
+  helper.tick("", 1, "Couldn't get the status of the main instance\n");
+  expect(helper.feedback.at(-1)).toContain("Unavailable");
+  expect(helper.area).toBeUndefined();
+  helper.press("ctrl+shift+s");
+  expect(helper.feedback.at(-1)).toContain("Detailed");
+});
+
+test("a stale failure cannot replace a newer shortcut while monitoring resumes", () => {
+  const helper = loadHelper(script, { showEncodingStatus: true });
+  helper.tick('{"stage":"IDLE"}');
+  helper.poll();
+  helper.press("ctrl+o");
+  helper.press("ctrl+v");
+  helper.respond("", 1, "No current main instance running\n");
+  expect(helper.feedback.at(-1)).toContain("Burn subtitles");
+  helper.tick('{"stage":"SINGLE-PASS","current":1,"total":1}');
+  expect(helper.overlays.at(-1)).toContain("Single pass");
+});
+
+function capsuleTop(helper: ReturnType<typeof loadHelper>) {
+  // The second event paints the capsule over its soft shadow.
+  return Number(helper.feedback.at(-1)?.split("\n")[1]?.match(/pos\([^,]+,([-.\d]+)\)/)?.[1]);
+}
+
+test("feedback moves in small steps even when sampled at movie frame rates", () => {
+  for (const fps of [24, 30]) {
+    const helper = loadHelper(script);
+    helper.press("ctrl+v");
+    // Only the part below the top edge of the video is visible.
+    const bottom = () => Math.max(0, capsuleTop(helper) + 56);
+    let previous = bottom();
+    for (let frame = 1; frame <= 2 * fps; frame++) {
+      helper.advance(1 / fps);
+      const current = helper.feedback.at(-1) ? bottom() : 0;
+      // Never skip more than a quarter of the trip in one video frame.
+      expect(Math.abs(current - previous)).toBeLessThanOrEqual(21);
+      previous = current;
+    }
+  }
+});
+
+test("feedback springs in, rests without redrawing, then slides up and stops", () => {
+  const helper = loadHelper(script);
+  helper.press("ctrl+v");
+  expect(capsuleTop(helper)).toBeLessThan(0);
+  helper.advance(0.32);
+  expect(capsuleTop(helper)).toBeGreaterThan(28);
+  helper.advance(0.18);
+  expect(capsuleTop(helper)).toBe(28);
+  const frames = helper.feedback.length;
+  helper.advance(1);
+  expect(helper.feedback).toHaveLength(frames);
+  helper.advance(0.45);
+  expect(capsuleTop(helper)).toBeLessThan(28);
+  helper.advance(0.2);
+  expect(helper.feedback.at(-1)).toBe("");
+  expect(helper.pendingTimers).toBe(0);
+});
+
+test("motion-free feedback replaces the old message and resets its lifetime", () => {
+  const helper = loadHelper(script, { feedbackMotion: false, statusAccent: "FF6600" });
+  helper.press("ctrl+v");
+  expect(helper.feedback[0]).toContain("0066FF");
+  expect(capsuleTop(helper)).toBe(28);
+  helper.advance(1.7);
+  helper.press("ctrl+s");
+  helper.advance(0.5);
+  expect(helper.feedback).toHaveLength(2);
+  expect(helper.feedback.at(-1)).toContain("Encoding status");
+  helper.advance(1.6);
+  expect(helper.feedback.at(-1)).toBe("");
+  expect(helper.pendingTimers).toBe(0);
+});
+
+test("feedback avoids a dragged queue, returns above it and fits portrait playback", () => {
+  const helper = loadHelper(script, { feedbackMotion: false, showEncodingStatus: true });
+  helper.tick('{"stage":"FIRST-PASS","current":1,"total":1,"tries":1}');
+  helper.press("ctrl+v");
+  expect(capsuleTop(helper)).toBe(28);
+  helper.move(1000, 40);
+  helper.button("down");
+  helper.move(510, 40);
+  expect(helper.area).toEqual([500, 20, 770, 88]);
+  expect(capsuleTop(helper)).toBeGreaterThan(88);
+  helper.move(510, 360);
+  helper.button("up");
+  expect(capsuleTop(helper)).toBe(28);
+  helper.resize(310, 720);
+  expect(helper.feedback.at(-1)).toContain("pos(20,28)");
+  helper.advance(2.1);
+  const frames = helper.feedback.length;
+  helper.resize(1280, 720);
+  expect(helper.feedback).toHaveLength(frames);
+});
+
+test("feedback clears even a fixed, enlarged queue during entry and exit", () => {
+  const helper = loadHelper(script, {
+    showEncodingStatus: true, statusDraggable: false, statusScale: 2,
+  });
+  helper.resize(720, 720);
+  helper.press("ctrl+v");
+  helper.tick('{"stage":"FIRST-PASS","current":1,"total":1,"tries":1}');
+  expect(helper.feedback.at(-1)).toContain("\\clip(");
+  helper.advance(0.5);
+  expect(capsuleTop(helper)).toBeGreaterThan(176);
+  helper.advance(1.45);
+  expect(helper.feedback.at(-1)).toContain("\\clip(");
+  expect(helper.area).toBeUndefined();
+});
+
+test("repeated toggles replace visible feedback in place without an old exit", () => {
+  const helper = loadHelper(script);
+  helper.press("ctrl+v");
+  helper.advance(1.7);
+  helper.press("ctrl+v");
+  expect(helper.feedback.at(-1)).toMatch(/Burn subtitles[\s\S]*}Off$/);
+  expect(capsuleTop(helper)).toBe(28);
+  helper.advance(0.5);
+  expect(capsuleTop(helper)).toBe(28);
+  expect(helper.pendingTimers).toBe(1);
+  helper.advance(1.6);
+  expect(helper.pendingTimers).toBe(0);
+});
+
+test("replacing feedback mid-flight continues from its visible position", () => {
+  for (const time of [0.1, 1.9]) {
+    const helper = loadHelper(script);
+    helper.press("ctrl+v");
+    helper.advance(time);
+    const top = capsuleTop(helper);
+    expect(top).toBeLessThan(28);
+    helper.press("ctrl+v");
+    expect(helper.feedback.at(-1)).toMatch(/Burn subtitles[\s\S]*}Off$/);
+    expect(capsuleTop(helper)).toBe(top);
+    helper.advance(0.5);
+    expect(capsuleTop(helper)).toBe(28);
+    helper.advance(1.6);
+    expect(helper.pendingTimers).toBe(0);
+  }
+});
+
+test("resizing preserves the on-screen sizes of feedback and the panel", () => {
+  const helper = loadHelper(script, { feedbackMotion: false, showEncodingStatus: true });
+  helper.tick('{"stage":"FIRST-PASS","current":1,"total":1,"tries":1}');
+  helper.press("ctrl+v");
+  for (const [width, height] of [[864, 486], [1920, 1080], [720, 1280]]) {
+    helper.resize(width, height);
+    expect(helper.feedbackSize).toEqual([width, height]);
+    expect(helper.area).toEqual([width - 290, 20, width - 20, 88]);
+  }
+  helper.resize(1920, 1080);
+  helper.displayScale(1.5);
+  expect(helper.feedbackSize).toEqual([1280, 720]);
+  expect(helper.area).toEqual([1485, 30, 1890, 132]);
+  helper.displayScale();
+  expect(helper.feedbackSize).toEqual([1920, 1080]);
+  expect(helper.area).toEqual([1630, 20, 1900, 88]);
+  expect(helper.calls).toHaveLength(1);
+});
+
+test("a short window still fits the capsule on the free side of the panel", () => {
+  for (const statusPosition of ["top-right", "bottom-right"]) {
+    const helper = loadHelper(script, {
+      showEncodingStatus: true, feedbackMotion: false, statusDetails: true, statusPosition,
+    });
+    helper.resize(320, 130);
+    helper.tick('{"stage":"SECOND-PASS","current":1,"total":1,"tries":1,"percentage":68}');
+    helper.press("ctrl+v");
+    const [, panelTop, , panelBottom] = helper.area!;
+    const scale = 130 / helper.feedbackSize![1];
+    const top = capsuleTop(helper) * scale;
+    const bottom = top + 56 * scale;
+    expect(panelTop).toBeGreaterThanOrEqual(0);
+    expect(panelBottom).toBeLessThanOrEqual(130);
+    expect(top).toBeGreaterThanOrEqual(0);
+    expect(bottom).toBeLessThanOrEqual(130);
+    expect(top >= panelBottom || bottom <= panelTop).toBe(true);
+    helper.resize(1280, 720);
+    expect(helper.feedbackSize).toEqual([1280, 720]);
+    expect(helper.area![2] - helper.area![0]).toBe(270);
+  }
 });

@@ -177,18 +177,43 @@ var accentColor = function (rgb) { return /^[0-9a-f]{6}$/i.test(rgb)
     : "C3E961"; };
 var white = "FAF7F1";
 var muted = "D1BFB0";
-var roundedBox = function (w, h, radius) {
+var roundedBox = function (w, h, radius, circular) {
+    if (circular === void 0) { circular = false; }
     var r = Math.min(radius, w / 2, h / 2);
-    return [
-        "m", r, 0, "l", w - r, 0, "b", w, 0, w, 0, w, r,
-        "l", w, h - r, "b", w, h, w, h, w - r, h,
-        "l", r, h, "b", 0, h, 0, h, 0, h - r,
-        "l", 0, r, "b", 0, 0, 0, 0, r, 0,
-    ].join(" ");
+    // Circular caps use the cubic approximation of a quarter circle.
+    // Keep the queue's original corner profile and p1 coordinates.
+    var d = circular ? r * 0.447715 : 0;
+    var path = [
+        "m", r, 0, "l", w - r, 0, "b", w - d, 0, w, d, w, r,
+        "l", w, h - r, "b", w, h - d, w - d, h, w - r, h,
+        "l", r, h, "b", d, h, 0, h - d, 0, h - r,
+        "l", 0, r, "b", 0, d, d, 0, r, 0,
+    ];
+    if (!circular)
+        return path.join(" ");
+    // ASS p4 paths use eighths of a unit. Round ties to even as in the artwork.
+    return path.map(function (n) {
+        if (typeof n === "string")
+            return n;
+        var units = n * 8;
+        return units % 2 === 0.5 ? Math.floor(units) : Math.round(units);
+    }).join(" ");
 };
+// One ASS unit is one logical screen pixel unless the overlay would not fit.
+var displayScale = 1;
+var overlayCanvas = function (size, minWidth, minHeight, scale) {
+    if (scale === void 0) { scale = 1; }
+    var width = (size === null || size === void 0 ? void 0 : size.width) || 1280;
+    var height = (size === null || size === void 0 ? void 0 : size.height) || 720;
+    var unitsPerPixel = Math.max(1 / (displayScale * scale), minWidth / width, minHeight / height);
+    return {
+        width: Math.round(width * unitsPerPixel),
+        height: Math.round(height * unitsPerPixel),
+    };
+};
+var panelBounds;
 var drawStatus = function (status) {
     var size = mp.get_osd_size();
-    var aspect = (size === null || size === void 0 ? void 0 : size.width) && size.height ? size.width / size.height : 16 / 9;
     var width = 270;
     var active = status.stage !== "IDLE";
     var percent = "percentage" in status && status.percentage !== undefined
@@ -196,11 +221,9 @@ var drawStatus = function (status) {
     var details = options.statusDetails && active;
     var body = percent === undefined ? 68 : 82;
     var height = body + (details ? 28 : 0);
-    // Use a virtual canvas so text and drawings scale together, even in portrait.
     var scale = Math.max(0.5, Math.min(2, options.statusScale));
-    var canvasHeight = Math.round(Math.max(720 / scale, (width + margin * 2) / aspect));
-    var canvasWidth = Math.round(canvasHeight * aspect);
-    var _a = panelPosition(size, canvasWidth, canvasHeight, width, height), left = _a.left, top = _a.top;
+    var _a = overlayCanvas(size, width + margin * 2, height + margin * 2, scale), canvasWidth = _a.width, canvasHeight = _a.height;
+    var _b = panelPosition(size, canvasWidth, canvasHeight, width, height), left = _b.left, top = _b.top;
     var accent = accentColor(options.statusAccent);
     var opacity = Math.max(0, Math.min(100, options.statusOpacity));
     var alpha = ("0" + Math.round(255 * (1 - opacity / 100)).toString(16)).slice(-2);
@@ -253,6 +276,12 @@ var drawStatus = function (status) {
     overlay.res_y = canvasHeight;
     overlay.data = data;
     overlay.update();
+    // Normalized bounds also cover fixed panels and players without mouse areas.
+    panelBounds = {
+        left: left / canvasWidth, right: (left + width) / canvasWidth,
+        top: top / canvasHeight, bottom: (top + height) / canvasHeight,
+    };
+    redrawFeedback === null || redrawFeedback === void 0 ? void 0 : redrawFeedback();
 };
 var hideStatus = function () {
     disablePanelInput();
@@ -260,6 +289,150 @@ var hideStatus = function () {
         return;
     overlay.data = "";
     overlay.remove();
+    panelBounds = undefined;
+    redrawFeedback === null || redrawFeedback === void 0 ? void 0 : redrawFeedback();
+};
+var capsule = mp.create_osd_overlay("ass-events");
+var ink = "211A14";
+var redrawFeedback;
+var feedbackTimer;
+var hiddenOffset = -94;
+var feedbackOffset = hiddenOffset;
+var showFeedback = function (title, value) {
+    var chip = { On: 54, Off: 54, Ended: 84, Unavailable: 138, Detailed: 108, Compact: 108 }[value];
+    var width = { "Burn subtitles": 239, "Encoding status": 263, "Encoding queue": 263, Progress: 180 }[title] + chip;
+    var color = value === "Off" ? muted : value === "Unavailable" ? "79CDFF" : accentColor(options.statusAccent);
+    // Build the paths once. Only event positions change during the animation.
+    var lines = [];
+    var add = function (x, y, fill, tags) {
+        return lines.push({ x: x, y: y, body: "\\bord0\\shad0\\1c&H" + fill + "&" + tags });
+    };
+    var box = function (x, y, w, h, r, fill, alpha, blur) {
+        if (alpha === void 0) { alpha = "00"; }
+        if (blur === void 0) { blur = 0; }
+        return add(x, y, fill, "\\an7\\alpha&H" + alpha + "&\\blur" + blur + "\\p4}" +
+            roundedBox(w, h, r, true));
+    };
+    box(2, 5, width - 4, 56, 28, "150D06", "94", 10);
+    box(0, 0, width, 56, 28, ink, "0C");
+    // Icon coordinates are relative to the center of a 32-unit square.
+    var k = 30 / 32;
+    var mark = function (x, y, w, h, r, fill) {
+        if (fill === void 0) { fill = color; }
+        return box(34 + x * k, 28 + y * k, w * k, h * k, r * k, fill);
+    };
+    if (title === "Burn subtitles") {
+        mark(-15, -11.5, 30, 23, 4);
+        mark(-11, -2.5, 6, 2.7, 0.95, ink);
+        mark(-3, -2.5, 14, 2.7, 0.95, ink);
+        mark(-11, 3, 13, 2.7, 0.95, ink);
+        mark(4, 3, 7, 2.7, 0.95, ink);
+    }
+    else if (value === "Ended") {
+        for (var _i = 0, _a = [-9, 0, 9]; _i < _a.length; _i++) {
+            var y = _a[_i];
+            mark(-14, y - 1.6, 3.2, 3.2, 1.6);
+            mark(-7, y - 1.6, y === 9 ? 13 : 21, 3.2, 1.6);
+        }
+    }
+    else if (value === "Unavailable") {
+        mark(-14, -14, 28, 28, 14);
+        // Stem and round end caps.
+        add(0, 0, ink, "\\an7\\alpha&H00&\\blur0\\p4}m 284 172 l 284 232 260 232 260 172");
+        mark(-1.6, -8.6, 3.2, 3.2, 1.6, ink);
+        mark(-1.6, -0.6, 3.2, 3.2, 1.6, ink);
+        mark(-1.8, 4.7, 3.6, 3.6, 1.8, ink);
+    }
+    else {
+        mark(-11, -6, 5, 12, 2);
+        mark(-2, -13, 5, 26, 2);
+        mark(7, -9, 5, 18, 2);
+    }
+    add(61, 28, white, "\\an4\\fnArial\\b1\\fs25\\fsp0}" + title);
+    box(width - chip - 10, 10, chip, 36, 18, color);
+    add(width - chip / 2 - 10, 28, ink, "\\an5\\fnArial\\b1\\fs21\\fsp0}" + value);
+    // A new setting can arrive while the previous capsule is still moving.
+    var from = feedbackOffset;
+    var travel = 0.32;
+    var rise = from < 0 ? travel : 0;
+    var bounce = from < 0 ? Math.min(5, -from / 10) : from;
+    var settle = 0.16;
+    if (feedbackTimer !== undefined)
+        clearTimeout(feedbackTimer);
+    redrawFeedback = function () {
+        var size = mp.get_osd_size();
+        // Include the shadow and spring overshoot when reserving space.
+        var clearance = 104;
+        var _a = overlayCanvas(size, width + margin * 2, clearance), canvas = _a.width, height = _a.height;
+        var top = 28;
+        var clip = "";
+        var halfSpan = (width / 2 + 12) / canvas;
+        if (panelBounds && panelBounds.top * height < clearance &&
+            panelBounds.right > 0.5 - halfSpan && panelBounds.left < 0.5 + halfSpan) {
+            // If neither side fits, shrink just the capsule into the larger gap.
+            var above = panelBounds.top;
+            var below = 1 - panelBounds.bottom;
+            if (Math.max(above, below) * height < clearance) {
+                var fit = overlayCanvas(size, width + margin * 2, clearance / Math.max(above, below));
+                canvas = fit.width;
+                height = fit.height;
+            }
+            if (below >= above) {
+                var edge = Math.ceil(panelBounds.bottom * height);
+                top = edge + margin;
+                clip = "\\clip(0," + edge + "," + canvas + "," + height + ")";
+            }
+        }
+        var left = (canvas - width) / 2;
+        top += feedbackOffset;
+        var data = lines.map(function (line) {
+            return "{\\pos(" + (left + line.x) + "," + (top + line.y) + ")" + clip + line.body;
+        }).join("\n");
+        if (data === capsule.data && capsule.res_x === canvas && capsule.res_y === height)
+            return;
+        capsule.res_x = canvas;
+        capsule.res_y = height;
+        capsule.data = data;
+        capsule.update();
+    };
+    var start = mp.get_time();
+    var step = function () {
+        var elapsed = mp.get_time() - start;
+        if (elapsed >= 2) {
+            feedbackTimer = undefined;
+            redrawFeedback = undefined;
+            capsule.data = "";
+            feedbackOffset = hiddenOffset;
+            // Clear all events, but keep the libass font cache for the next shortcut.
+            capsule.update();
+            return;
+        }
+        var offset = 0;
+        var delay = 2 - elapsed;
+        if (options.feedbackMotion) {
+            // mpv normally presents overlays with video frames. Spread the travel
+            // over several frames even at 24 fps, with a small spring at the end.
+            if (elapsed < rise) {
+                offset = from + (bounce - from) * Math.sin(elapsed / rise * Math.PI / 2);
+                delay = 0.016;
+            }
+            else if (bounce && elapsed < rise + settle) {
+                offset = bounce * (1 + Math.cos((elapsed - rise) / settle * Math.PI)) / 2;
+                delay = 0.016;
+            }
+            else if (elapsed < 2 - travel) {
+                delay = 2 - travel - elapsed;
+            }
+            else {
+                offset = hiddenOffset * (1 - Math.sin((2 - elapsed) / travel * Math.PI / 2));
+                delay = 0.016;
+            }
+        }
+        feedbackOffset = Math.round(offset);
+        redrawFeedback === null || redrawFeedback === void 0 ? void 0 : redrawFeedback();
+        feedbackTimer = setTimeout(step, Math.ceil(delay * 1000));
+    };
+    step();
 };
 var cropboxIsSet = function (box) {
     return typeof box.h === "number" && typeof box.w === "number";
@@ -328,14 +501,21 @@ var encode = function (params) {
 };
 var toggleBurnSubs = function () {
     options.burnSubs = !options.burnSubs;
-    mp.osd_message("Burn subtitles: ".concat(options.burnSubs ? "yes" : "no"));
+    showFeedback("Burn subtitles", options.burnSubs ? "On" : "Off");
 };
 var statusCheckerId;
 var lastStatus;
 var pending;
-mp.observe_property("osd-dimensions", "native", function () {
+var resizeOverlays = function () {
     if (lastStatus)
         drawStatus(lastStatus);
+    // Even if the panel is already at its minimum canvas, feedback can resize.
+    redrawFeedback === null || redrawFeedback === void 0 ? void 0 : redrawFeedback();
+};
+mp.observe_property("osd-dimensions", "native", resizeOverlays);
+mp.observe_property("display-hidpi-scale", "number", function (_, scale) {
+    displayScale = scale && isFinite(scale) && scale > 0 ? scale : 1;
+    resizeOverlays();
 });
 // An older status query can finish after a new encode or toggle.
 var generation = 0;
@@ -366,7 +546,7 @@ var pollStatus = function () {
             mp.abort_async_command(pending);
             return;
         }
-        mp.osd_message("Encoding status unavailable");
+        showFeedback("Encoding status", "Unavailable");
         unregisterStatusChecker();
     }, 5000);
     pending = mp.command_native_async({
@@ -382,11 +562,15 @@ var pollStatus = function () {
             return;
         var process = result;
         if (!ok || (process === null || process === void 0 ? void 0 : process.status) !== 0) {
-            if (lastStatus) {
-                var ended = ok && (process === null || process === void 0 ? void 0 : process.status) === 1;
-                mp.osd_message(ended ? "Encoding queue ended" : "Encoding status unavailable", 3);
-            }
+            // Exit 1 also covers IPC errors. Only the missing socket means the queue ended.
+            var absent = ok && (process === null || process === void 0 ? void 0 : process.status) === 1 &&
+                /^No current main instance running\s*$/.test(process.stderr);
+            var monitored = !!lastStatus;
             unregisterStatusChecker();
+            if (!absent)
+                showFeedback("Encoding status", "Unavailable");
+            else if (monitored)
+                showFeedback("Encoding queue", "Ended");
             return;
         }
         lastStatus = parseStatus(process.stdout);
@@ -400,6 +584,7 @@ var options = {
     burnSubs: false,
     inputSeeking: false,
     showEncodingStatus: false,
+    feedbackMotion: true,
     statusDetails: false,
     statusDraggable: true,
     statusSnap: true,
@@ -423,13 +608,13 @@ if (options.showEncodingStatus) {
 mp.add_key_binding(options.burnSubsKeybinding, "burn-subtitles", toggleBurnSubs);
 mp.add_key_binding(options.showEncodingStatusKeybinding, "show-encoding-status", function () {
     options.showEncodingStatus = !options.showEncodingStatus;
-    mp.osd_message("Show encoding status: " + (options.showEncodingStatus ? "yes" : "no"));
     if (options.showEncodingStatus) {
         registerStatusChecker();
     }
     else {
         unregisterStatusChecker();
     }
+    showFeedback("Encoding status", options.showEncodingStatus ? "On" : "Off");
 });
 mp.add_key_binding(undefined, "drag-status", panelButton, { complex: true });
 mp.add_key_binding(options.statusDetailsKeybinding, "status-details", function () {
@@ -438,7 +623,7 @@ mp.add_key_binding(options.statusDetailsKeybinding, "status-details", function (
         drawStatus(lastStatus);
     }
     else {
-        mp.osd_message(options.statusDetails ? "Detailed progress" : "Compact progress");
+        showFeedback("Progress", options.statusDetails ? "Detailed" : "Compact");
     }
 });
 mp.add_key_binding(options.keybinding1, "pwebm-encode1", function () {

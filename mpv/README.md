@@ -58,7 +58,14 @@ restart mpv. If you linked to the bundled script, just restart mpv.
 
 Press **Ctrl+S** during an encode to show the current clip and pass.
 The progress bar appears when the encoder reports a percentage.
-Volume, seek and subtitle messages still appear as usual.
+**Ctrl+S** and **Ctrl+V** show the new setting in a capsule at the top
+of the window. It drops into place, pauses and slides up after about two
+seconds. Pressing another toggle replaces the message immediately and
+continues the motion from its current position. During playback mpv
+usually draws the capsule at the video frame rate.
+The capsule avoids the panel and leaves mouse input,
+volume, seek and subtitle messages alone. Set `feedbackMotion=no` for a
+stationary message with the same duration.
 
 Press **Ctrl+Shift+S** to see how many clips are waiting and the attempt
 number for two-pass jobs. The compact view also shows retries.
@@ -79,6 +86,11 @@ without mouse area support, the panel stays in that corner.
 
 ### Display settings
 
+The panel and capsule keep their on-screen size as you resize mpv or
+switch to fullscreen. They follow the display scaling reported by mpv
+and shrink if they would otherwise be clipped. Use `statusScale` to
+adjust the panel independently.
+
 To start with the detailed view in the upper left, add these lines to
 `script-opts/pwebm-helper.conf` and restart mpv.
 
@@ -91,8 +103,10 @@ statusPosition=top-left
 The helper checks at startup, when monitoring is enabled and after either
 encode shortcut. It runs one asynchronous `pwebm -status` at a time and
 only redraws when the panel changes. When the queue stops responding the
-panel closes and polling stops. “Encoding queue ended” does not guarantee
-every output succeeded. Check the [log](../README.md#logging) for failures.
+panel closes and polling stops. **Encoding queue · Ended** means the
+previously monitored queue is gone. **Encoding status · Unavailable** means
+the status check failed or timed out. Neither message confirms that the
+outputs succeeded. Check the [log](../README.md#logging) for failures.
 
 ## Options
 
@@ -115,14 +129,15 @@ params1=--size-limit 6 --extra-params -c:a libopus -b:a 128k
 | `inputSeeking` | `no` | Put marks before the input unless `burnSubs` is enabled. |
 | `showEncodingStatus` | `no` | Poll `pwebm -status` every half second while monitoring the queue. |
 | `showEncodingStatusKeybinding` | `ctrl+s` | Toggle monitoring. |
+| `feedbackMotion` | `yes` | Animate temporary messages. Set to `no` to show and hide them instantly. |
 | `statusDetails` | `no` | Start in detailed mode when monitoring. |
 | `statusDetailsKeybinding` | `ctrl+shift+s` | Switch views. |
 | `statusPosition` | `top-right` | Start in `top-left`, `top-right`, `bottom-left` or `bottom-right`. |
 | `statusDraggable` | `yes` | Set to `no` to leave all mouse input to mpv. |
 | `statusSnap` | `yes` | Set to `no` for free placement without snapping to edges. |
-| `statusScale` | `1` | Scale the panel from 0.5 to 2, limited by window width. |
+| `statusScale` | `1` | Scale the panel from 0.5 to 2, limited by available space. |
 | `statusOpacity` | `93` | Background opacity from 0 to 100 percent. |
-| `statusAccent` | `61E9C3` | Six RGB hex digits for the logo and progress bar. |
+| `statusAccent` | `61E9C3` | Six RGB hex digits for the logo, progress bar and active feedback. |
 
 Double-quote individual arguments containing spaces. Put `--extra-params`
 last because everything after it goes to FFmpeg. Checking progress still starts a CLI process up to twice a second.
