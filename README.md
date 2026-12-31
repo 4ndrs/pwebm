@@ -17,9 +17,10 @@ To install the latest commits directly from GitHub, run `bun install -g git+http
 
 ## From mpv
 
-Install [PureMPV](https://github.com/4ndrs/PureMPV#installation) and the
-[pwebm helper](mpv/README.md) in a JavaScript-enabled mpv. The helper is
-optional. It uses the same pwebm executable and queue as the terminal.
+Starting with 1.3.0, pwebm includes an optional mpv helper. Install
+[PureMPV](https://github.com/4ndrs/PureMPV#installation) and
+[set up the helper](mpv/README.md#installation) in a JavaScript-enabled mpv.
+It uses the same pwebm executable and queue as the terminal.
 
 Press **Ctrl+E** at the start and end of a clip, then **Ctrl+O** for WebM
 or **Ctrl+Shift+O** for MKV. You can keep watching while pwebm encodes.

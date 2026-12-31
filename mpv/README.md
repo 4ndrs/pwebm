@@ -8,11 +8,13 @@ encoding. You can close the player or select another clip while the queue runs.
 
 1. Install pwebm, FFmpeg and PureMPV. Use an mpv build with JavaScript support.
    Check that mpv can find `pwebm`, `bun`, `ffmpeg` and `ffprobe` on its PATH.
-2. Use [pwebm-helper.js](../pwebm-helper.js) from this checkout or the root
-   of an installed pwebm package that includes the helper. Version 1.2.1
-   and earlier require a separate copy of the script.
-3. Put the file in mpv’s `scripts` directory and restart mpv. On Linux and
-   macOS, run this from the directory containing the script for a new install.
+2. Run `pwebm --version`. Version 1.3.0 and later include
+   [pwebm-helper.js](../pwebm-helper.js) in the package root. With Bun’s
+   default global install on Linux and macOS, the file is at
+   `~/.bun/install/global/node_modules/pwebm/pwebm-helper.js`.
+3. For a new install, copy the file to mpv’s `scripts` directory and restart
+   mpv. Run these commands from the directory containing the script.
+   If you already have the helper, see the upgrade instructions below first.
 
    ```sh
    mkdir -p ~/.config/mpv/scripts
