@@ -76,6 +76,13 @@ export class TerminalProgress {
   private draw?: () => void;
   private details?: string;
   private headerShown = false;
+  private drawnWidth = 0;
+  private resize = () => this.draw?.();
+
+  private erase(width: number) {
+    // When the terminal shrinks, the previous line can wrap below the cursor.
+    return this.drawnWidth > width ? "\r\x1b[J" : clear;
+  }
 
   constructor(
     private file: string,
@@ -96,6 +103,7 @@ export class TerminalProgress {
   }
 
   update(pass: Pass, attempt: number, percent?: number) {
+    if (!this.draw) out.on("resize", this.resize);
     this.draw = () => {
       const width = available();
       const detailed = width >= 34 && this.details;
@@ -131,7 +139,10 @@ export class TerminalProgress {
       }
       const line = paint("mint", count) + "  " + (name ? paint("bold", name) + "  " : "") +
         paint("amber", retry) + bar + suffix;
-      out.write(clear + bounded(line, width));
+      // Anchor the cursor before a narrower terminal can reflow the bar.
+      const next = bounded(line, width);
+      out.write(this.erase(width) + next + "\r");
+      this.drawnWidth = Bun.stringWidth(next);
     };
     this.draw();
     this.timer ??= setInterval(() => this.draw?.(), 1000).unref();
@@ -140,7 +151,11 @@ export class TerminalProgress {
   clear() {
     clearInterval(this.timer);
     this.timer = undefined;
-    if (this.draw) out.write(clear);
+    if (this.draw) {
+      out.off("resize", this.resize);
+      out.write(this.erase(available()));
+      this.drawnWidth = 0;
+    }
     this.draw = undefined;
   }
 

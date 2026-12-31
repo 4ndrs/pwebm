@@ -246,6 +246,33 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
     for (const line of plain.split(/[\r\n]/)) expect(Bun.stringWidth(line)).toBeLessThan(40);
   });
 
+  test("shrinking a terminal clears the reflowed bar without erasing scrollback", async () => {
+    expect(run("mkfifo", "input.fifo").status).toBe(0);
+    let text = "";
+    const main = Bun.spawn(
+      [process.execPath, cli, "-i", "input.fifo", "-to", "1", "long-output-filename.webm"],
+      {
+        ...sandbox(),
+        env: { ...sandbox().env, TERM: "xterm", NO_COLOR: "1" },
+        terminal: { cols: 80, data: (_, bytes) => { text += Buffer.from(bytes).toString(); } },
+      },
+    );
+    try {
+      await withQueue(main, async () => {
+        const deadline = Date.now() + 5000;
+        while (!text.includes("pass 1/2") && Date.now() < deadline) await Bun.sleep(10);
+        expect(text).toContain("long-output-filename.webm  pass 1/2");
+        main.terminal!.resize(24, 10);
+        while (!text.includes("1/1  pass 1/2") && Date.now() < deadline) await Bun.sleep(10);
+        // Return to column one before resize, then erase from there down.
+        expect(text).toMatch(/pass 1\/2  \d\d:\d\d\r\r?\x1b\[J1\/1  pass 1\/2/);
+        expect(text).not.toMatch(/\x1b\[[23]J/);
+      });
+    } finally {
+      main.terminal!.close();
+    }
+  }, 15_000);
+
   test("status includes newly queued requests before the active pass advances", async () => {
     // Hold FFmpeg at the first pass without relying on encoding speed.
     const terminal = join(home, "terminal");
