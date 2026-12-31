@@ -28,7 +28,7 @@ for an MKV. You can keep watching while pwebm encodes.
 
 ![Selecting a crop in PureMPV and queuing a WebM with Ctrl+O](docs/media/mpv-crop.webp)
 
-With the helper from `main`, press **Ctrl+S** during an encode to show the
+With pwebm 1.4.0 or later, press **Ctrl+S** during an encode to show the
 [draggable progress panel](mpv/README.md#queue-overlay).
 
 If you already use the [standalone helper](https://github.com/4ndrs/pwebm-helper),
