@@ -199,10 +199,21 @@ var roundedBox = function (w, h, radius, circular) {
         return units % 2 === 0.5 ? Math.floor(units) : Math.round(units);
     }).join(" ");
 };
+// One ASS unit is one logical screen pixel unless the overlay would not fit.
+var displayScale = 1;
+var overlayCanvas = function (size, minWidth, minHeight, scale) {
+    if (scale === void 0) { scale = 1; }
+    var width = (size === null || size === void 0 ? void 0 : size.width) || 1280;
+    var height = (size === null || size === void 0 ? void 0 : size.height) || 720;
+    var unitsPerPixel = Math.max(1 / (displayScale * scale), minWidth / width, minHeight / height);
+    return {
+        width: Math.round(width * unitsPerPixel),
+        height: Math.round(height * unitsPerPixel),
+    };
+};
 var panelBounds;
 var drawStatus = function (status) {
     var size = mp.get_osd_size();
-    var aspect = (size === null || size === void 0 ? void 0 : size.width) && size.height ? size.width / size.height : 16 / 9;
     var width = 270;
     var active = status.stage !== "IDLE";
     var percent = "percentage" in status && status.percentage !== undefined
@@ -210,11 +221,9 @@ var drawStatus = function (status) {
     var details = options.statusDetails && active;
     var body = percent === undefined ? 68 : 82;
     var height = body + (details ? 28 : 0);
-    // Use a virtual canvas so text and drawings scale together, even in portrait.
     var scale = Math.max(0.5, Math.min(2, options.statusScale));
-    var canvasHeight = Math.round(Math.max(720 / scale, (width + margin * 2) / aspect));
-    var canvasWidth = Math.round(canvasHeight * aspect);
-    var _a = panelPosition(size, canvasWidth, canvasHeight, width, height), left = _a.left, top = _a.top;
+    var _a = overlayCanvas(size, width + margin * 2, height + margin * 2, scale), canvasWidth = _a.width, canvasHeight = _a.height;
+    var _b = panelPosition(size, canvasWidth, canvasHeight, width, height), left = _b.left, top = _b.top;
     var accent = accentColor(options.statusAccent);
     var opacity = Math.max(0, Math.min(100, options.statusOpacity));
     var alpha = ("0" + Math.round(255 * (1 - opacity / 100)).toString(16)).slice(-2);
@@ -352,20 +361,29 @@ var showFeedback = function (title, value) {
         clearTimeout(feedbackTimer);
     redrawFeedback = function () {
         var size = mp.get_osd_size();
-        var aspect = (size === null || size === void 0 ? void 0 : size.width) && size.height ? size.width / size.height : 16 / 9;
-        var height = Math.round(Math.max(720, (width + margin * 2) / aspect));
-        var canvas = Math.round(height * aspect);
-        var left = (canvas - width) / 2;
+        // Include the shadow and spring overshoot when reserving space.
+        var clearance = 104;
+        var _a = overlayCanvas(size, width + margin * 2, clearance), canvas = _a.width, height = _a.height;
         var top = 28;
         var clip = "";
-        // Reserve room for the shadow and overshoot. Clip the moving capsule
-        // below the queue so it never travels through the panel.
-        if (panelBounds && panelBounds.top * height < 104 &&
-            panelBounds.right * canvas > left - 12 && panelBounds.left * canvas < left + width + 12) {
-            var edge = Math.ceil(panelBounds.bottom * height);
-            top = edge + margin;
-            clip = "\\clip(0," + edge + "," + canvas + "," + height + ")";
+        var halfSpan = (width / 2 + 12) / canvas;
+        if (panelBounds && panelBounds.top * height < clearance &&
+            panelBounds.right > 0.5 - halfSpan && panelBounds.left < 0.5 + halfSpan) {
+            // If neither side fits, shrink just the capsule into the larger gap.
+            var above = panelBounds.top;
+            var below = 1 - panelBounds.bottom;
+            if (Math.max(above, below) * height < clearance) {
+                var fit = overlayCanvas(size, width + margin * 2, clearance / Math.max(above, below));
+                canvas = fit.width;
+                height = fit.height;
+            }
+            if (below >= above) {
+                var edge = Math.ceil(panelBounds.bottom * height);
+                top = edge + margin;
+                clip = "\\clip(0," + edge + "," + canvas + "," + height + ")";
+            }
         }
+        var left = (canvas - width) / 2;
         top += feedbackOffset;
         var data = lines.map(function (line) {
             return "{\\pos(" + (left + line.x) + "," + (top + line.y) + ")" + clip + line.body;
@@ -488,11 +506,16 @@ var toggleBurnSubs = function () {
 var statusCheckerId;
 var lastStatus;
 var pending;
-mp.observe_property("osd-dimensions", "native", function () {
+var resizeOverlays = function () {
     if (lastStatus)
         drawStatus(lastStatus);
-    else
-        redrawFeedback === null || redrawFeedback === void 0 ? void 0 : redrawFeedback();
+    // Even if the panel is already at its minimum canvas, feedback can resize.
+    redrawFeedback === null || redrawFeedback === void 0 ? void 0 : redrawFeedback();
+};
+mp.observe_property("osd-dimensions", "native", resizeOverlays);
+mp.observe_property("display-hidpi-scale", "number", function (_, scale) {
+    displayScale = scale && isFinite(scale) && scale > 0 ? scale : 1;
+    resizeOverlays();
 });
 // An older status query can finish after a new encode or toggle.
 var generation = 0;

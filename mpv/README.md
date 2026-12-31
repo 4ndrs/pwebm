@@ -63,7 +63,7 @@ of the window. It drops into place, pauses and slides up after about two
 seconds. Pressing another toggle replaces the message immediately and
 continues the motion from its current position. During playback mpv
 usually draws the capsule at the video frame rate.
-The capsule moves below the panel if needed and leaves mouse input,
+The capsule avoids the panel and leaves mouse input,
 volume, seek and subtitle messages alone. Set `feedbackMotion=no` for a
 stationary message with the same duration.
 
@@ -85,6 +85,11 @@ and show progress. Restarting mpv restores the configured corner. On builds
 without mouse area support, the panel stays in that corner.
 
 ### Display settings
+
+The panel and capsule keep their on-screen size as you resize mpv or
+switch to fullscreen. They follow the display scaling reported by mpv
+and shrink if they would otherwise be clipped. Use `statusScale` to
+adjust the panel independently.
 
 To start with the detailed view in the upper left, add these lines to
 `script-opts/pwebm-helper.conf` and restart mpv.
@@ -130,7 +135,7 @@ params1=--size-limit 6 --extra-params -c:a libopus -b:a 128k
 | `statusPosition` | `top-right` | Start in `top-left`, `top-right`, `bottom-left` or `bottom-right`. |
 | `statusDraggable` | `yes` | Set to `no` to leave all mouse input to mpv. |
 | `statusSnap` | `yes` | Set to `no` for free placement without snapping to edges. |
-| `statusScale` | `1` | Scale the panel from 0.5 to 2, limited by window width. |
+| `statusScale` | `1` | Scale the panel from 0.5 to 2, limited by available space. |
 | `statusOpacity` | `93` | Background opacity from 0 to 100 percent. |
 | `statusAccent` | `61E9C3` | Six RGB hex digits for the logo, progress bar and active feedback. |
 

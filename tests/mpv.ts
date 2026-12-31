@@ -26,6 +26,8 @@ export function loadHelper(
   let enabled = false;
   let drag: ((event: { event: "down" | "up" }) => void) | undefined;
   let resize: (() => void) | undefined;
+  let scale: ((name: string, value: number | undefined) => void) | undefined;
+  let feedbackSize: number[] | undefined;
   const timers = new Map<number, { due: number; callback: () => void }>();
   let nextTimer = 1;
   let now = 0;
@@ -51,6 +53,10 @@ export function loadHelper(
       if (callback === follow) follow = undefined;
     },
     observe_property(property: string, _type: string, callback: () => void) {
+      if (property === "display-hidpi-scale") {
+        scale = callback;
+        return;
+      }
       if (property === "mouse-pos") {
         follow = callback;
         return;
@@ -62,9 +68,10 @@ export function loadHelper(
       assert.equal(format, "ass-events");
       let history: string[] | undefined;
       return {
-        data: "",
+        data: "", res_x: 0, res_y: 0,
         update() {
           history ??= this.data.includes("PWEBM") ? overlays : feedback;
+          if (history === feedback) feedbackSize = [this.res_x, this.res_y];
           history.push(this.data);
         },
         remove() { history?.push(""); },
@@ -132,6 +139,8 @@ export function loadHelper(
     calls, messages, overlays, feedback, cancellations,
     get pendingTimers() { return timers.size; },
     get area() { return enabled ? area : undefined; },
+    get feedbackSize() { return feedbackSize; },
+    displayScale(value?: number) { scale?.("display-hidpi-scale", value); },
     move(x: number, y: number) {
       mouse = { x, y };
       follow?.();

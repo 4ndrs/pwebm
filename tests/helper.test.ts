@@ -204,6 +204,8 @@ test("releasing near an edge settles just that axis and tracks window size", () 
   helper.advance(0.2);
   expect(helper.area).toEqual([20, 320, 290, 402]);
   helper.resize(2560, 1440);
+  expect(helper.area).toEqual([20, 681, 290, 763]);
+  helper.displayScale(2);
   expect(helper.area).toEqual([40, 640, 580, 804]);
   helper.move(60, 700);
   helper.button("down");
@@ -404,5 +406,47 @@ test("replacing feedback mid-flight continues from its visible position", () => 
     expect(capsuleTop(helper)).toBe(28);
     helper.advance(1.6);
     expect(helper.pendingTimers).toBe(0);
+  }
+});
+
+test("resizing preserves the on-screen sizes of feedback and the panel", () => {
+  const helper = loadHelper(script, { feedbackMotion: false, showEncodingStatus: true });
+  helper.tick('{"stage":"FIRST-PASS","current":1,"total":1,"tries":1}');
+  helper.press("ctrl+v");
+  for (const [width, height] of [[864, 486], [1920, 1080], [720, 1280]]) {
+    helper.resize(width, height);
+    expect(helper.feedbackSize).toEqual([width, height]);
+    expect(helper.area).toEqual([width - 290, 20, width - 20, 88]);
+  }
+  helper.resize(1920, 1080);
+  helper.displayScale(1.5);
+  expect(helper.feedbackSize).toEqual([1280, 720]);
+  expect(helper.area).toEqual([1485, 30, 1890, 132]);
+  helper.displayScale();
+  expect(helper.feedbackSize).toEqual([1920, 1080]);
+  expect(helper.area).toEqual([1630, 20, 1900, 88]);
+  expect(helper.calls).toHaveLength(1);
+});
+
+test("a short window still fits the capsule on the free side of the panel", () => {
+  for (const statusPosition of ["top-right", "bottom-right"]) {
+    const helper = loadHelper(script, {
+      showEncodingStatus: true, feedbackMotion: false, statusDetails: true, statusPosition,
+    });
+    helper.resize(320, 130);
+    helper.tick('{"stage":"SECOND-PASS","current":1,"total":1,"tries":1,"percentage":68}');
+    helper.press("ctrl+v");
+    const [, panelTop, , panelBottom] = helper.area!;
+    const scale = 130 / helper.feedbackSize![1];
+    const top = capsuleTop(helper) * scale;
+    const bottom = top + 56 * scale;
+    expect(panelTop).toBeGreaterThanOrEqual(0);
+    expect(panelBottom).toBeLessThanOrEqual(130);
+    expect(top).toBeGreaterThanOrEqual(0);
+    expect(bottom).toBeLessThanOrEqual(130);
+    expect(top >= panelBottom || bottom <= panelTop).toBe(true);
+    helper.resize(1280, 720);
+    expect(helper.feedbackSize).toEqual([1280, 720]);
+    expect(helper.area![2] - helper.area![0]).toBe(270);
   }
 });

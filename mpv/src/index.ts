@@ -109,9 +109,15 @@ let statusCheckerId: number | undefined;
 let lastStatus: ParsedStatus | undefined;
 let pending: unknown;
 
-mp.observe_property("osd-dimensions", "native", () => {
+const resizeOverlays = () => {
   if (lastStatus) drawStatus(lastStatus);
-  else redrawFeedback?.();
+  // Even if the panel is already at its minimum canvas, feedback can resize.
+  redrawFeedback?.();
+};
+mp.observe_property("osd-dimensions", "native", resizeOverlays);
+mp.observe_property("display-hidpi-scale", "number", (_, scale) => {
+  displayScale = scale && isFinite(scale) && scale > 0 ? scale : 1;
+  resizeOverlays();
 });
 
 // An older status query can finish after a new encode or toggle.

@@ -26,11 +26,22 @@ const roundedBox = (w: number, h: number, radius: number, circular = false) => {
   }).join(" ");
 };
 
+// One ASS unit is one logical screen pixel unless the overlay would not fit.
+let displayScale = 1;
+const overlayCanvas = (size: mp.OSDSize | undefined, minWidth: number, minHeight: number, scale = 1) => {
+  const width = size?.width || 1280;
+  const height = size?.height || 720;
+  const unitsPerPixel = Math.max(1 / (displayScale * scale), minWidth / width, minHeight / height);
+  return {
+    width: Math.round(width * unitsPerPixel),
+    height: Math.round(height * unitsPerPixel),
+  };
+};
+
 let panelBounds: { left: number; right: number; top: number; bottom: number } | undefined;
 
 const drawStatus = (status: ParsedStatus) => {
   const size = mp.get_osd_size();
-  const aspect = size?.width && size.height ? size.width / size.height : 16 / 9;
   const width = 270;
   const active = status.stage !== "IDLE";
   const percent = "percentage" in status && status.percentage !== undefined
@@ -39,10 +50,9 @@ const drawStatus = (status: ParsedStatus) => {
   const body = percent === undefined ? 68 : 82;
   const height = body + (details ? 28 : 0);
 
-  // Use a virtual canvas so text and drawings scale together, even in portrait.
   const scale = Math.max(0.5, Math.min(2, options.statusScale));
-  const canvasHeight = Math.round(Math.max(720 / scale, (width + margin * 2) / aspect));
-  const canvasWidth = Math.round(canvasHeight * aspect);
+  const { width: canvasWidth, height: canvasHeight } =
+    overlayCanvas(size, width + margin * 2, height + margin * 2, scale);
   const { left, top } = panelPosition(size, canvasWidth, canvasHeight, width, height);
   const accent = accentColor(options.statusAccent);
   const opacity = Math.max(0, Math.min(100, options.statusOpacity));

@@ -64,20 +64,29 @@ const showFeedback = (title: FeedbackTitle, value: FeedbackValue) => {
   if (feedbackTimer !== undefined) clearTimeout(feedbackTimer);
   redrawFeedback = () => {
     const size = mp.get_osd_size();
-    const aspect = size?.width && size.height ? size.width / size.height : 16 / 9;
-    const height = Math.round(Math.max(720, (width + margin * 2) / aspect));
-    const canvas = Math.round(height * aspect);
-    const left = (canvas - width) / 2;
+    // Include the shadow and spring overshoot when reserving space.
+    const clearance = 104;
+    let { width: canvas, height } = overlayCanvas(size, width + margin * 2, clearance);
     let top = 28;
     let clip = "";
-    // Reserve room for the shadow and overshoot. Clip the moving capsule
-    // below the queue so it never travels through the panel.
-    if (panelBounds && panelBounds.top * height < 104 &&
-        panelBounds.right * canvas > left - 12 && panelBounds.left * canvas < left + width + 12) {
-      const edge = Math.ceil(panelBounds.bottom * height);
-      top = edge + margin;
-      clip = "\\clip(0," + edge + "," + canvas + "," + height + ")";
+    const halfSpan = (width / 2 + 12) / canvas;
+    if (panelBounds && panelBounds.top * height < clearance &&
+        panelBounds.right > 0.5 - halfSpan && panelBounds.left < 0.5 + halfSpan) {
+      // If neither side fits, shrink just the capsule into the larger gap.
+      const above = panelBounds.top;
+      const below = 1 - panelBounds.bottom;
+      if (Math.max(above, below) * height < clearance) {
+        const fit = overlayCanvas(size, width + margin * 2, clearance / Math.max(above, below));
+        canvas = fit.width;
+        height = fit.height;
+      }
+      if (below >= above) {
+        const edge = Math.ceil(panelBounds.bottom * height);
+        top = edge + margin;
+        clip = "\\clip(0," + edge + "," + canvas + "," + height + ")";
+      }
     }
+    const left = (canvas - width) / 2;
     top += feedbackOffset;
     const data = lines.map(line =>
       "{\\pos(" + (left + line.x) + "," + (top + line.y) + ")" + clip + line.body).join("\n");
