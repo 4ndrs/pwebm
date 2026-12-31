@@ -107,9 +107,10 @@ async function checkListener(output: string) {
       return new Response(Bun.file(join(root, "input clip.mkv")));
     },
   });
-  const main = Bun.spawn([...bun, "-i", server.url.href, "-to", "1", output], {
-    cwd: root, env, stdout: "ignore", stderr: "pipe", timeout: 45_000,
+  const main = Bun.spawn([...bun, "--progress-details", "-i", server.url.href, "-to", "1", output], {
+    cwd: root, env, stdout: "pipe", stderr: "pipe", timeout: 45_000,
   });
+  const progress = main.stdout.text();
   const errors = main.stderr.text();
   try {
     await Promise.race([
@@ -160,6 +161,10 @@ async function checkListener(output: string) {
     assert.match(helper.feedback.at(-1)!, /Encoding queue[\s\S]*}Ended$/);
     verifyVideo(output);
     verifyVideo(queued);
+    const lines = await progress;
+    assert.doesNotMatch(lines, /\x1b|━/);
+    assert.match(lines, /Encoding 1 of 2: Processing the first pass\r?\n/);
+    assert.match(lines, /Encoding 2 of 2: 100%\r?\n$/);
   } finally {
     release.resolve();
     server.stop(true);

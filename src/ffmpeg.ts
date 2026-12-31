@@ -1,5 +1,6 @@
 import { EncodingError } from "./encoding-error";
 import { createPassLogs, stageWebmOutput } from "./webm-output";
+import { interactive } from "./terminal";
 import { queue } from "./queue";
 import { status } from "./status";
 import { logger } from "./logger";
@@ -85,6 +86,7 @@ const encodeRequest = async (args: ArgsSchema) => {
       generateRandomFilename() + (isWebmEncoder ? ".webm" : ".mkv"),
     );
 
+  queue.start(outFile, encoder, args);
   const userMapping = !!args.extraParams?.includes("-map");
 
   if (!isWebmEncoder) {
@@ -121,7 +123,7 @@ const encodeRequest = async (args: ArgsSchema) => {
       "-y",
     ];
 
-    queue.showProgress("Processing the single pass");
+    queue.showProgress("single");
 
     status.updateSinglePass();
 
@@ -136,7 +138,7 @@ const encodeRequest = async (args: ArgsSchema) => {
 
       if (Number.isFinite(newProgressPercentage) && newProgressPercentage !== previousProgressPercentage) {
         // only log unique percentage progress
-        queue.showProgress(`${newProgressPercentage}%`);
+        queue.showProgress("single", 1, newProgressPercentage);
 
         status.updateSinglePass(newProgressPercentage);
 
@@ -148,22 +150,8 @@ const encodeRequest = async (args: ArgsSchema) => {
       return;
     }
 
-    const queueIsDone = queue.getProcessedCount() === queue.getTotalCount();
-
-    logger.info(queue.getStatus() + ": {GREEN}100%{/GREEN}", {
-      logToConsole: true,
-      fancyConsole: {
-        colors: true,
-        noNewLine: queueIsDone ? false : true,
-        clearPreviousLine: true,
-      },
-    });
-
+    queue.done();
     status.updateSinglePass(100);
-
-    if (queueIsDone) {
-      logger.info("All encodings done");
-    }
 
     return;
   }
@@ -286,7 +274,7 @@ const encodeRequest = async (args: ArgsSchema) => {
   let measureAudio = extraParams.length > 0;
 
   while (true) {
-    queue.showProgress("Processing the first pass", triesCount);
+    queue.showProgress("first", triesCount);
 
     status.updateFirstPass(triesCount);
 
@@ -298,7 +286,7 @@ const encodeRequest = async (args: ArgsSchema) => {
       return;
     }
 
-    queue.showProgress("Processing the second pass", triesCount);
+    queue.showProgress("second", triesCount);
 
     status.updateSecondPass(undefined, triesCount);
 
@@ -315,7 +303,7 @@ const encodeRequest = async (args: ArgsSchema) => {
 
       if (Number.isFinite(newProgressPercentage) && newProgressPercentage !== previousProgressPercentage) {
         // only log unique percentage progress
-        queue.showProgress(`${newProgressPercentage}%`, triesCount);
+        queue.showProgress("second", triesCount, newProgressPercentage);
 
         status.updateSecondPass(newProgressPercentage, triesCount);
 
@@ -359,17 +347,13 @@ const encodeRequest = async (args: ArgsSchema) => {
       ? `CRF ${args.crf}`
       : `bitrate ${(bitrate / 1000).toFixed(2)}K`;
 
+    queue.oversized(
+      `${formatSize(outputBytes)} > ${formatSize(limitInBytes)}`,
+      decision.action === "stop" ? undefined : decision.nextBitrate,
+    );
     logger.warn(
-      `${queue.getStatus()}: {RED}${warning} (${setting}){/RED}`,
-      {
-        logToConsole: true,
-        noDefaultColors: true,
-        fancyConsole: {
-          colors: true,
-          noNewLine: false,
-          clearPreviousLine: true,
-        },
-      },
+      `${queue.getStatus()}: ${warning} (${setting})`,
+      { logToConsole: !interactive || !process.stderr.isTTY || decision.action === "stop" },
     );
 
     if (decision.action === "stop") {
@@ -396,38 +380,16 @@ const encodeRequest = async (args: ArgsSchema) => {
     }
 
     logger.warn(
-      `${queue.getStatus()}: {RED}Retrying with bitrate ${(bitrate / 1000).toFixed(2)}K{/RED}`,
-      {
-        logToConsole: true,
-        noDefaultColors: true,
-        fancyConsole: {
-          colors: true,
-          noNewLine: false,
-          clearPreviousLine: false,
-        },
-      },
+      `${queue.getStatus()}: Retrying with bitrate ${(bitrate / 1000).toFixed(2)}K`,
+      { logToConsole: !interactive || !process.stderr.isTTY },
     );
 
     triesCount++;
   }
 
   output?.publish();
-  const queueIsDone = queue.getProcessedCount() === queue.getTotalCount();
-
-  logger.info(queue.getStatus() + ": {GREEN}100%{/GREEN}", {
-    logToConsole: true,
-    fancyConsole: {
-      colors: true,
-      noNewLine: queueIsDone ? false : true,
-      clearPreviousLine: true,
-    },
-  });
-
+  queue.done();
   status.updateSecondPass(100, triesCount);
-
-  if (queueIsDone) {
-    logger.info("All encodings done");
-  }
 };
 
 const runPass = async (
@@ -511,14 +473,7 @@ const kill = async () => {
 
   logger.warn("ffmpeg was killed");
 
-  logger.info(queue.getStatus() + ": {RED}Killed{/RED}", {
-    logToConsole: true,
-    fancyConsole: {
-      colors: true,
-      noNewLine: false,
-      clearPreviousLine: true,
-    },
-  });
+  logger.info(queue.getStatus() + ": Killed", { logToConsole: true });
 };
 
 const generateRandomFilename = () =>

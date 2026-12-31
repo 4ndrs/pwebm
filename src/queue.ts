@@ -1,3 +1,4 @@
+import { interactive, TerminalProgress, type Pass } from "./terminal";
 import { EncodingError } from "./encoding-error";
 import { ffmpeg } from "./ffmpeg";
 import { logger } from "./logger";
@@ -15,27 +16,40 @@ const store: {
   processing: false,
 };
 
-let activeProgress: string | undefined;
+let terminal: TerminalProgress | undefined;
+let refresh: (() => void) | undefined;
 
-const renderProgress = (message: string, onlyConsole: boolean) => {
-  logger.info(`${getStatus()}: {BLUE}${message}{/BLUE}`, {
-    logToConsole: true,
-    onlyConsole,
-    fancyConsole: { colors: true, noNewLine: true, clearPreviousLine: true },
-  });
+const start = (file: string, encoder: string, args: ArgsSchema) => {
+  if (interactive) {
+    terminal = new TerminalProgress(file, encoder, args, () => `${getProcessedCount()}/${store.total}`);
+  }
 };
 
-const showProgress = (message: string, tries = 1) => {
-  activeProgress = tries > 1 ? `${message} {YELLOW}(try ${tries}){/YELLOW}` : message;
-  renderProgress(activeProgress, false);
+const showProgress = (pass: Pass, tries = 1, percentage?: number) => {
+  const percent = percentage === undefined ? undefined : Math.max(0, Math.min(99, percentage));
+  const message = percent === undefined ? `Processing the ${pass} pass` : `${percent}%`;
+  const render = (onlyConsole: boolean) => {
+    terminal?.update(pass, tries, percent);
+    if (!onlyConsole || !terminal) {
+      logger.info(`${getStatus()}: ${message}${tries > 1 ? ` (try ${tries})` : ""}`, {
+        logToConsole: !terminal, onlyConsole,
+      });
+    }
+  };
+  refresh = () => render(true);
+  render(false);
+};
+
+const done = () => {
+  terminal?.done();
+  logger.info(getStatus() + ": 100%", { logToConsole: !terminal });
+  if (getProcessedCount() === store.total) logger.info("All encodings done");
 };
 
 const push = (args: ArgsSchema) => {
   store.queue.push(args);
   store.total++;
-  if (activeProgress && !store.abort) {
-    renderProgress(activeProgress, true);
-  }
+  if (!store.abort) refresh?.();
 };
 
 const abortProcessing = async () => {
@@ -45,6 +59,7 @@ const abortProcessing = async () => {
 
   store.abort = true;
 
+  terminal?.clear();
   await ffmpeg.kill();
 };
 
@@ -69,14 +84,18 @@ const processQueue = async () => {
     try {
       await ffmpeg.encode(current);
     } catch (error) {
+      terminal?.clear();
       if (!(error instanceof EncodingError)) {
         throw error;
       }
 
-      logger.error(`${getStatus()}: ${error.message}`);
+      const output = terminal ? terminal.name + ": " : "";
+      logger.error(`${getStatus()}: ${output}${error.message}`);
       process.exitCode = 1;
     } finally {
-      activeProgress = undefined;
+      terminal?.clear();
+      terminal = undefined;
+      refresh = undefined;
     }
   }
 
@@ -89,6 +108,12 @@ const getStatus = () => `Encoding ${getProcessedCount()} of ${store.total}`;
 
 export const queue = {
   push,
+  start,
+  done,
+  oversized(overage: string, bitrate?: number) {
+    if (bitrate === undefined) terminal?.clear();
+    else terminal?.retry(overage, bitrate);
+  },
   showProgress,
   getStatus,
   processQueue,

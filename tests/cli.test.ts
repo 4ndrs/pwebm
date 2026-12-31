@@ -39,6 +39,25 @@ function pwebm(...args: string[]) {
   return run(process.execPath, cli, ...args);
 }
 
+async function terminalEncode(args: string[], cols = 80, env = {}) {
+  const chunks: Uint8Array[] = [];
+  const closed = Promise.withResolvers<void>();
+  const child = Bun.spawn([process.execPath, cli, ...args], {
+    cwd: home,
+    env: { ...sandbox().env, TERM: "xterm-256color", COLORTERM: "truecolor", ...env },
+    terminal: {
+      cols,
+      data: (_, bytes) => { chunks.push(bytes.slice()); },
+      exit: () => closed.resolve(),
+    },
+    timeout: 15_000,
+  });
+  const code = await child.exited;
+  await closed.promise;
+  child.terminal!.close();
+  return { code, text: Buffer.concat(chunks).toString() };
+}
+
 async function withQueue(main: Bun.Subprocess, check: () => Promise<void>) {
   const stopIfStuck = setTimeout(() => main.kill("SIGTERM"), 15_000);
   try {
@@ -174,6 +193,86 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
     expect(result.stderr).toContain('Error in option "cpuUsed"');
   });
 
+  test("compact terminal progress leaves a WebM result in scrollback", async () => {
+    createInput();
+    const { code, text } = await terminalEncode(["-i", "input.mkv", "./clip.webm"]);
+    expect(code, text).toBe(0);
+    const plain = Bun.stripANSI(text);
+    expect(plain).toContain("1/1  clip.webm  pass 1/2");
+    expect(plain).toContain("pass 2/2");
+    expect(text).toContain("\x1b[38;2;97;233;195m━");
+    expect(plain).not.toContain("100%");
+    expect(plain.trim()).toMatch(/✓ 1\/1  clip.webm  [\d.]+ KiB  ·  00:\d\d$/);
+  });
+
+  test("details show single-pass settings without color or filename controls", async () => {
+    createInput();
+    const name = "雪\x1b[2J\nclip.mkv";
+    const { code, text } = await terminalEncode(
+      ["--progress-details", "-i", "input.mkv", "-c:v", "ffv1", name], 60, { NO_COLOR: "1" },
+    );
+    expect(code, text).toBe(0);
+    expect(text).not.toContain("\x1b[2J");
+    expect(text).not.toMatch(/\x1b\[[0-9;]*m/);
+    expect(text).toContain("▂▆▄ 雪�[2J�clip.mkv  ffv1");
+    expect(text).toContain("1/1  single pass");
+    expect(text).toContain("✓ 1/1  雪�[2J�clip.mkv");
+  });
+
+  test("configured details keep size retries distinct from failures", async () => {
+    configure("progressDetails = true");
+    createInput();
+    const { code, text } = await terminalEncode(["-i", "input.mkv", "-crf", "10", "-sl", "0.01", "small.webm"]);
+    expect(code, text).toBe(0);
+    const plain = Bun.stripANSI(text);
+    expect(plain).toContain("▂▆▄ small.webm  VP9  ·  0.01 MiB limit");
+    expect(text).toContain("\x1b[38;2;255;205;121m↻");
+    expect(plain).toContain("retry at ");
+    expect(plain).toContain("try 2");
+    expect(plain.match(/✓/g)).toHaveLength(1);
+    const failed = await terminalEncode(["-i", "missing.mkv", "never.webm"]);
+    expect(failed.code).toBe(1);
+    expect(failed.text).toContain("\x1b[91mEncoding 1 of 1:");
+    expect(failed.text).not.toContain("✓");
+  });
+
+  test("narrow terminals fit wide filenames and show elapsed time while waiting for progress", async () => {
+    createInput();
+    const name = "雪".repeat(30) + ".webm";
+    const { code, text } = await terminalEncode(["-i", "input.mkv", name], 40);
+    expect(code, text).toBe(0);
+    const plain = Bun.stripANSI(text);
+    expect(plain).toMatch(/1\/1  雪+…  pass 1\/2  00:\d\d/);
+    for (const line of plain.split(/[\r\n]/)) expect(Bun.stringWidth(line)).toBeLessThan(40);
+  });
+
+  test("shrinking a terminal clears the reflowed bar without erasing scrollback", async () => {
+    expect(run("mkfifo", "input.fifo").status).toBe(0);
+    let text = "";
+    const main = Bun.spawn(
+      [process.execPath, cli, "-i", "input.fifo", "-to", "1", "long-output-filename.webm"],
+      {
+        ...sandbox(),
+        env: { ...sandbox().env, TERM: "xterm", NO_COLOR: "1" },
+        terminal: { cols: 80, data: (_, bytes) => { text += Buffer.from(bytes).toString(); } },
+      },
+    );
+    try {
+      await withQueue(main, async () => {
+        const deadline = Date.now() + 5000;
+        while (!text.includes("pass 1/2") && Date.now() < deadline) await Bun.sleep(10);
+        expect(text).toContain("long-output-filename.webm  pass 1/2");
+        main.terminal!.resize(24, 10);
+        while (!text.includes("1/1  pass 1/2") && Date.now() < deadline) await Bun.sleep(10);
+        // Return to column one before resize, then erase from there down.
+        expect(text).toMatch(/pass 1\/2  \d\d:\d\d\r\r?\x1b\[J1\/1  pass 1\/2/);
+        expect(text).not.toMatch(/\x1b\[[23]J/);
+      });
+    } finally {
+      main.terminal!.close();
+    }
+  }, 15_000);
+
   test("status includes newly queued requests before the active pass advances", async () => {
     // Hold FFmpeg at the first pass without relying on encoding speed.
     const terminal = join(home, "terminal");
@@ -200,8 +299,8 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
         const updated = pwebm("-status");
         expect(updated.status, updated.stderr).toBe(0);
         expect(JSON.parse(updated.stdout)).toEqual({ ...JSON.parse(status.stdout), total });
-        expect(Bun.stripANSI(readFileSync(terminal, "utf8"))).toEndWith(
-          `\rEncoding 1 of ${total}: Processing the first pass`,
+        expect(readFileSync(terminal, "utf8")).toEndWith(
+          `Encoding 1 of ${total}: Processing the first pass\n`,
         );
       }
       const log = readFileSync(join(home, ".config", "pwebm", "pwebm.log"), "utf8");
@@ -244,11 +343,11 @@ exec "$REAL_FFMPEG" "$@"
       },
     );
     const errors = new Response(main.stderr).text();
-    const display = () => Bun.stripANSI(readFileSync(terminal, "utf8"));
+    const display = () => readFileSync(terminal, "utf8");
     await withQueue(main, async () => {
       try {
         const deadline = Date.now() + 5_000;
-        while (!display().endsWith("Encoding 1 of 1: 50% (try 2)")) {
+        while (!display().endsWith("Encoding 1 of 1: 50% (try 2)\n")) {
           if (main.exitCode !== null || Date.now() >= deadline) {
             throw new Error(`Retry did not reach 50%: ${display()}`);
           }
@@ -256,7 +355,7 @@ exec "$REAL_FFMPEG" "$@"
         }
         const queued = pwebm("-i", "missing.mkv", "missing.webm");
         expect(queued.status, queued.stderr).toBe(0);
-        expect(display()).toEndWith("\rEncoding 1 of 2: 50% (try 2)");
+        expect(display()).toEndWith("Encoding 1 of 2: 50% (try 2)\n");
         expect(JSON.parse(pwebm("-status").stdout)).toEqual({
           stage: "SECOND-PASS", tries: 2, percentage: 50, current: 1, total: 2,
         });

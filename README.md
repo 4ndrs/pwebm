@@ -64,6 +64,7 @@ If you omit the output file, pwebm generates a name from the Unix timestamp in m
 | `--no-subs` | Disable automatic subtitle burning for this request. |
 | `-sl`, `--size-limit` | Set the [WebM size limit](#webm-size-limits) in MiB. Defaults to `4`. Use `0` to disable it. |
 | `--video-path` | Set the directory for generated filenames. Defaults to `~/Movies/pwebm/` on macOS and `~/Videos/pwebm/` elsewhere. An explicit output path takes precedence. |
+| `--progress-details` | Show the codec and encoding settings above [terminal progress](#terminal-progress). |
 | `--no-log-file` | Disable [file logging](#logging) for this process. Terminal output stays visible. |
 | `-ep`, `--extra-params` | Pass all remaining arguments directly to FFmpeg. Put this option last. Extra arguments can override defaults. |
 
@@ -134,6 +135,21 @@ pwebm -i input.mkv --size-limit 6 audio.webm --extra-params -c:a libopus -b:a 12
 pwebm -i input.mkv -c:v libx264 output.mkv
 ```
 
+## Terminal progress
+
+The main terminal shows the request number and queue total, output filename, pass and elapsed time. The bar measures the current pass. If the percentage is unknown, the pass name stays visible. Narrow terminals omit some fields.
+
+Use `--progress-details` to add a settings line for a request, or set `progressDetails = true` in the configuration file.
+
+```sh
+pwebm --progress-details -i input.mkv --size-limit 6 clip.webm
+pwebm --progress-details -i input.mkv -c:v libx264 clip.mkv
+```
+
+An amber ↻ marks a size retry. A ✓ appears only after success, with the final size for regular files and elapsed time when space permits. Failures appear in red and the queue continues. Results stay in scrollback.
+
+Set `NO_COLOR` to disable color. Redirected output and `TERM=dumb` use plain text lines. For scripts, use `-status` to read JSON.
+
 ## Queue status
 
 The first instance processes requests in order. Later invocations exit successfully as soon as the queue accepts their requests. Each request resolves relative paths, including `--video-path`, from the directory where you submitted it.
@@ -203,6 +219,7 @@ Set defaults in `~/.config/pwebm/config.toml`. Command-line options override the
 | `subs` | `-subs`, `--no-subs` |
 | `sizeLimit` | `--size-limit` |
 | `videoPath` | `--video-path` |
+| `progressDetails` | `--progress-details` |
 | `noLogFile` | `--no-log-file` |
 
 ### Example configuration
