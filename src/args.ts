@@ -9,6 +9,7 @@ import {
 
 import { safeText } from "./terminal";
 import { config } from "./config";
+import { QueueAction, QueueCommand, RequestAction } from "./schema/ipc";
 import { ipcClient } from "./ipc/client";
 import { ArgsSchema } from "./schema/args";
 
@@ -56,6 +57,11 @@ Options:
   -h, --help                 Show this help message
   -v, --version              Show version information
   -kill                      Terminate the running ${CLI_NAME} instance, if there is any
+  --queue                    List active and waiting requests with IDs
+  --pause-queue              Finish the current request and hold waiting requests
+  --resume-queue             Resume a paused queue
+  --cancel ID                Cancel one request, leaving the rest of the queue intact
+  --prioritize ID            Move a waiting request to the front of the queue
   -status                    Show JSON status with the current request and queue total while encoding
   -i <input>                 The input file to encode
   -ss <start_time>           The start time (same as ffmpeg's -ss)
@@ -102,6 +108,25 @@ const logInvalidNumber = (arg: string, value: number) =>
   );
 
 const argv = Bun.argv.slice(2);
+
+const needsId = RequestAction.safeParse(argv[0]).success;
+if (needsId || QueueAction.safeParse(argv[0]).success) {
+  const [action, value] = argv;
+  const command = QueueCommand.safeParse({ action, id: Number(value) });
+  if (!command.success || argv.length !== (needsId ? 2 : 1) || (needsId && !/^[1-9]\d*$/.test(value))) {
+    console.error(`Usage: pwebm ${action}${needsId ? " ID" : ""}`);
+    process.exit(1);
+  }
+  try {
+    console.info(await ipcClient.sendMessage({ type: "queue", data: command.data }));
+  } catch (error) {
+    console.error(error instanceof Error && "code" in error && error.code === "ENOENT"
+      ? "No current main instance running"
+      : safeText(error instanceof Error ? error.message : "Queue command failed"));
+    process.exit(1);
+  }
+  process.exit();
+}
 
 const rawArgs: Partial<ArgsSchema> = {};
 

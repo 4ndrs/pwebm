@@ -17,7 +17,7 @@ import path from "path";
 type Subprocess = _Subprocess<"ignore", "pipe", "pipe">;
 
 let forceKilled = false;
-let ffmpegProcess: Subprocess | undefined;
+let activeProcess: Subprocess | undefined;
 
 function formatSize(bytes: number) {
   if (bytes < 1) return "less than 1 byte";
@@ -35,12 +35,15 @@ const encode = async (args: ArgsSchema) => {
   try {
     await encodeRequest(args);
   } finally {
-    ffmpegProcess = undefined;
+    status.reset();
+    activeProcess = undefined;
+    forceKilled = false;
   }
 };
 
 const encodeRequest = async (args: ArgsSchema) => {
-  const { duration, metadata } = deduceDuration(args);
+  const { duration, metadata } = await deduceDuration(args);
+  if (forceKilled) return;
 
   const inputs = args.inputs.flatMap((input) => {
     const result = [];
@@ -175,7 +178,8 @@ const encodeRequest = async (args: ArgsSchema) => {
     if (start && !copyTimestamps) {
       const us = seekMicroseconds(start);
       if (Number.isSafeInteger(us) && us > 0) {
-        const input = metadata?.[0] ?? probeLocalSubtitleInput(args);
+        const input = metadata?.[0] ?? await probeLocalSubtitleInput(args);
+        if (forceKilled) return;
         const offset = subtitleOffset(us, input);
         // setpts can discard frame durations. Take pixels from the rendered
         // branch but keep the original frames as the only timing reference.
@@ -405,7 +409,7 @@ const runPass = async (
   } catch (error) {
     throw new EncodingError(`Could not start FFmpeg for the ${pass} pass: ${error}`);
   }
-  ffmpegProcess = child;
+  activeProcess = child;
 
   // Drain both streams before starting another pass or reporting a failure.
   let oversizedBytes = 0;
@@ -460,20 +464,19 @@ const processStdout = async (
 };
 
 const kill = async () => {
-  if (!ffmpegProcess || ffmpegProcess.killed) {
-    return;
-  }
+  if (!activeProcess || forceKilled) return;
 
-  logger.info(`Killing ffmpeg (PID: ${ffmpegProcess.pid})`);
-
+  // An oversized pass may already be stopping. Suppress its retry as well.
   forceKilled = true;
-  ffmpegProcess.kill("SIGKILL");
+  if (activeProcess.killed) return;
+  const position = queue.getStatus();
+  logger.info(`Stopping request process (PID: ${activeProcess.pid})`);
 
-  await ffmpegProcess.exited;
+  activeProcess.kill("SIGKILL");
 
-  logger.warn("ffmpeg was killed");
+  await activeProcess.exited;
 
-  logger.info(queue.getStatus() + ": Killed", { logToConsole: true });
+  logger.info(position + ": Killed", { logToConsole: true });
 };
 
 const generateRandomFilename = () =>
@@ -504,11 +507,11 @@ function seekMicroseconds(timestamp: string) {
 
 // An output stop time normally skips probing. Never open a pipe or network
 // stream a second time just to refine subtitle timing.
-function probeLocalSubtitleInput(args: ArgsSchema) {
+async function probeLocalSubtitleInput(args: ArgsSchema) {
   const file = args.inputs[0].file.replace(/^file:/, "");
   const local = path.isAbsolute(file) ? file : args.cwd + path.sep + file;
   try {
-    if (statSync(local).isFile()) return getInputMetadata(args).data?.[0];
+    if (statSync(local).isFile()) return (await getInputMetadata(args)).data?.[0];
   } catch {
     // Let FFmpeg handle inputs that cannot be inspected as local files.
   }
@@ -549,12 +552,13 @@ function segmentDuration(end: number | undefined, startTime?: string) {
   return Number.isFinite(seconds) && seconds > 0 ? seconds : undefined;
 }
 
-const deduceDuration = (args: ArgsSchema) => {
+const deduceDuration = async (args: ArgsSchema) => {
   if (args.output?.stopTime) {
     return { duration: segmentDuration(getSeconds(args.output.stopTime), args.output.startTime) };
   }
 
-  const { data: metadata, error } = getInputMetadata(args);
+  const { data: metadata, error } = await getInputMetadata(args);
+  if (forceKilled) return { duration: undefined };
   if (error) {
     throw new EncodingError("Error reading the input metadata: " + error.message);
   }
@@ -570,12 +574,12 @@ const deduceDuration = (args: ArgsSchema) => {
   return { duration: longest || undefined, metadata };
 };
 
-const getInputMetadata = ({ inputs, cwd }: ArgsSchema) => {
+const getInputMetadata = async ({ inputs, cwd }: ArgsSchema) => {
   const inputsMetadata: FFProbeSchema[] = [];
 
   try {
-    inputs.forEach(({ file }) => {
-      const ffprobeProcess = Bun.spawnSync([
+    for (const { file } of inputs) {
+      const probe = Bun.spawn([
         "ffprobe",
         "-v",
         "error",
@@ -584,15 +588,19 @@ const getInputMetadata = ({ inputs, cwd }: ArgsSchema) => {
         "-print_format",
         "json",
         file,
-      ], { cwd });
-
-      if (!ffprobeProcess.success) {
-        const reason = ffprobeProcess.stderr.toString().trim();
+      ], { cwd, stderr: "pipe" });
+      // Keep IPC responsive even when a pipe or remote input stalls.
+      activeProcess = probe;
+      const [code, stdout, stderr] = await Promise.all([
+        probe.exited, probe.stdout.text(), probe.stderr.text(),
+      ]);
+      if (code !== 0 || forceKilled) {
+        const reason = stderr.trim();
         throw new Error(reason || "Error reading the file " + file);
       }
 
       const parsedOutput = FFProbeSchema.safeParse(
-        JSON.parse(ffprobeProcess.stdout.toString()),
+        JSON.parse(stdout),
       );
 
       if (!parsedOutput.success) {
@@ -603,7 +611,7 @@ const getInputMetadata = ({ inputs, cwd }: ArgsSchema) => {
       }
 
       inputsMetadata.push(parsedOutput.data);
-    });
+    }
   } catch (error) {
     if (error instanceof Error) {
       return {

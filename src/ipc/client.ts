@@ -1,66 +1,45 @@
 import { SOCKET_FILE } from "./constants";
-import { ResponseSchema } from "../schema/ipc";
-
-import type { IPCSchema } from "../schema/ipc";
+import { ResponseSchema, type IPCSchema } from "../schema/ipc";
 import type { StatusSchema } from "../schema/status";
 
-// overloading
-type SendMessage = {
-  (message: Exclude<IPCSchema, { type: "status" }>): Promise<void>;
-  (message: Extract<IPCSchema, { type: "status" }>): Promise<StatusSchema>;
-};
-
-const sendMessage: SendMessage = async (message) =>
-  new Promise(async (resolve, reject) => {
-    try {
-      const socket = await Bun.connect({
-        unix: SOCKET_FILE,
-        socket: {
-          data: (socket, rawData) => {
-            socket.end();
-
-            const parsedData = ResponseSchema.safeParse(
-              JSON.parse(rawData.toString()),
-            );
-
-            if (!parsedData.success) {
-              // couldn't parse
-              console.error("Invalid response received through the socket");
-
-              return reject();
-            }
-
-            if (!parsedData.data.success) {
-              // request did not succeed
-              return reject();
-            }
-
-            if (parsedData.data.type === "status") {
-              const { data } = parsedData.data;
-
-              return resolve(data);
-            }
-
-            return resolve(undefined as void & StatusSchema);
-          },
+function sendMessage(message: Extract<IPCSchema, { type: "queue" }>): Promise<string>;
+function sendMessage(message: Extract<IPCSchema, { type: "status" }>): Promise<StatusSchema>;
+function sendMessage(message: Extract<IPCSchema, { type: "enqueue" | "kill" }>): Promise<void>;
+async function sendMessage(message: IPCSchema): Promise<string | StatusSchema | void> {
+  const chunks: Buffer[] = [];
+  const closed = Promise.withResolvers<void>();
+  try {
+    const socket = await Bun.connect({
+      unix: SOCKET_FILE,
+      socket: {
+        data(_, chunk) {
+          chunks.push(Buffer.from(chunk));
         },
-      });
-
-      socket.write(JSON.stringify(message));
-    } catch (error) {
-      if (
-        error instanceof Error &&
-        "code" in error &&
-        error.code === "ENOENT" &&
-        message.type !== "enqueue"
-      ) {
-        console.error("No current main instance running");
-      }
-
-      reject(error);
+        close() {
+          closed.resolve();
+        },
+      },
+    });
+    socket.write(JSON.stringify(message));
+    // The server closes after one reply. A listing may span many reads.
+    await closed.promise;
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT"
+        && (message.type === "status" || message.type === "kill")) {
+      console.error("No current main instance running");
     }
-  });
+    throw error;
+  }
 
-export const ipcClient = {
-  sendMessage,
-};
+  if (!chunks.length) throw new Error("No response. Check the running pwebm version.");
+  const reply = ResponseSchema.parse(JSON.parse(Buffer.concat(chunks).toString()));
+  if (reply.type !== message.type) throw new Error("Unexpected queue response");
+  if (reply.type === "queue") {
+    if (!reply.success) throw new Error(reply.message);
+    return reply.message;
+  }
+  if (!reply.success) throw new Error("Queue request failed");
+  if (reply.type === "status") return reply.data;
+}
+
+export const ipcClient = { sendMessage };

@@ -104,6 +104,11 @@ It does not cover Windows shell shims, cancellation or the full Unix suite.
   `-status` should immediately report request 1 of 2 in the same first pass
   and attempt. `-kill` should stop the queue with the second request pending.
   An output stop time should also work with a generated filename.
+- Use `--queue` in the private environment to check stable IDs. Move a
+  waiting clip next, pause the queue and finish or cancel the active request.
+  Check `-status` for `IDLE` between requests. Resume and confirm the next
+  position and total. Also cancel a request blocked in FFprobe without
+  `-to` and verify the next request can still run.
 - A finite Matroska input without duration and an MJPEG stream without start
   time or duration should encode successfully. A private FFmpeg wrapper
   holds the first request after reporting progress so the test can verify

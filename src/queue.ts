@@ -1,15 +1,23 @@
-import { interactive, TerminalProgress, type Pass } from "./terminal";
+import type { QueueCommand } from "./schema/ipc";
+import { basename } from "node:path";
+import { safeText, interactive, TerminalProgress, type Pass } from "./terminal";
 import { EncodingError } from "./encoding-error";
 import { ffmpeg } from "./ffmpeg";
 import { logger } from "./logger";
 import { ArgsSchema } from "./schema/args";
 
+type Request = { id: number; args: ArgsSchema };
+
 const store: {
+  active?: Request;
+  pause?: ReturnType<typeof Promise.withResolvers<void>>;
+  nextId: number;
   total: number;
   abort: boolean;
-  queue: ArgsSchema[];
+  queue: Request[];
   processing: boolean;
 } = {
+  nextId: 1,
   total: 0,
   queue: [],
   abort: false,
@@ -47,7 +55,7 @@ const done = () => {
 };
 
 const push = (args: ArgsSchema) => {
-  store.queue.push(args);
+  store.queue.push({ id: store.nextId++, args });
   store.total++;
   if (!store.abort) refresh?.();
 };
@@ -58,6 +66,7 @@ const abortProcessing = async () => {
   }
 
   store.abort = true;
+  store.pause?.resolve();
 
   terminal?.clear();
   await ffmpeg.kill();
@@ -70,19 +79,21 @@ const processQueue = async () => {
 
   store.processing = true;
 
-  while (getProcessedCount() < store.total) {
+  while (store.queue.length) {
     if (store.abort) {
       break;
     }
 
-    const current = store.queue.shift();
-
-    if (!current) {
+    if (store.pause) {
+      logger.info("Queue paused. Run pwebm --resume-queue to continue.", { logToConsole: true });
+      await store.pause.promise;
       continue;
     }
 
+    const current = store.queue.shift()!;
+    store.active = current;
     try {
-      await ffmpeg.encode(current);
+      await ffmpeg.encode(current.args);
     } catch (error) {
       terminal?.clear();
       if (!(error instanceof EncodingError)) {
@@ -93,6 +104,7 @@ const processQueue = async () => {
       logger.error(`${getStatus()}: ${output}${error.message}`);
       process.exitCode = 1;
     } finally {
+      store.active = undefined;
       terminal?.clear();
       terminal = undefined;
       refresh = undefined;
@@ -106,7 +118,65 @@ const getTotalCount = () => store.total;
 const getProcessedCount = () => store.total - store.queue.length;
 const getStatus = () => `Encoding ${getProcessedCount()} of ${store.total}`;
 
+function seekRange(seek?: ArgsSchema["output"]) {
+  if (!seek?.startTime && !seek?.stopTime) return "";
+  return `${seek.startTime ?? "0"} – ${seek.stopTime ?? "end"}`;
+}
+
+function describe({ id, args }: Request) {
+  const input = args.inputs[0];
+  const inputRange = seekRange(input);
+  const outputRange = seekRange(args.output);
+  const range = inputRange && outputRange
+    ? ` [input ${inputRange}] [output ${outputRange}]`
+    : inputRange || outputRange ? ` [${inputRange || outputRange}]` : "";
+  const file = args.output?.file || input?.file || "input";
+  const name = file.includes("://")
+    ? basename(URL.parse(file)?.pathname ?? "") || "stream"
+    : basename(file);
+  const state = store.active?.id === id ? "encoding" : "waiting ";
+  return safeText(`#${id}  ${state}  ${name}${range}`);
+}
+
+function list() {
+  const requests = store.active ? [store.active, ...store.queue] : store.queue;
+  const lines = requests.map(describe);
+  if (store.pause) lines.unshift("Queue paused");
+  return lines.join("\n");
+}
+
+async function control(command: QueueCommand) {
+  if (!("id" in command)) {
+    if (command.action === "--queue") return { success: true, message: list() };
+    if (command.action === "--pause-queue") {
+      store.pause ??= Promise.withResolvers<void>();
+      return { success: true, message: "Queue paused. The current request can finish." };
+    }
+    store.pause?.resolve();
+    store.pause = undefined;
+    return { success: true, message: "Queue resumed" };
+  }
+  const { id } = command;
+  if (command.action === "--cancel" && store.active?.id === id) {
+    terminal?.clear();
+    await ffmpeg.kill();
+    return { success: true, message: `Cancelled request #${id}` };
+  }
+  const index = store.queue.findIndex(request => request.id === id);
+  if (index < 0) return { success: false, message: `No waiting request #${id}` };
+  const [request] = store.queue.splice(index, 1);
+  if (command.action === "--cancel") {
+    store.total--;
+    if (!store.queue.length && !store.active) store.pause?.resolve();
+    refresh?.();
+    return { success: true, message: `Cancelled request #${id}` };
+  }
+  store.queue.unshift(request);
+  return { success: true, message: `Request #${id} is next` };
+}
+
 export const queue = {
+  control,
   push,
   start,
   done,
