@@ -170,3 +170,7 @@ check that `-status` reports progress as the queue advances between requests.
 The suite covers processing order and output locations. Check subtitle
 timing, extra stream mapping and Windows named pipes when
 relevant. Use isolated sessions and synthetic inputs.
+
+## Quick-clip benchmark
+
+See [the quick-clip experiment](quick-clip.md) to compare a short WebM waiting behind a longer MKV with audio against starting that clip in a second isolated queue. This is a manual benchmark outside CI.
