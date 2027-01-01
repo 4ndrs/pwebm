@@ -4,6 +4,9 @@ import type { PassProgress, StatusSchema } from "./schema/status";
 let progress: PassProgress | undefined;
 
 export const status = {
+  reset() {
+    progress = undefined;
+  },
   getStatus(): StatusSchema {
     if (!progress) {
       return { stage: "IDLE" };

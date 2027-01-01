@@ -51,6 +51,11 @@ If you omit the output file, pwebm generates a name from the Unix timestamp in m
 | `-v`, `--version` | Show the version and exit. |
 | `-kill` | Stop the active encode and discard pending requests. |
 | `-status` | Print the [queue status](#queue-status) as JSON and exit. |
+| `--queue` | [List active and waiting requests](#manage-the-queue) and their IDs. |
+| `--cancel ID` | Stop one active request or remove one waiting request. |
+| `--prioritize ID` | Move a waiting request to the front of the line. |
+| `--pause-queue` | Let the current request finish and hold waiting requests. |
+| `--resume-queue` | Continue processing a paused queue. |
 | `-i` | Specify an input file. |
 | `-ss` | Set the start time. |
 | `-to` | Set the stop time. |
@@ -150,9 +155,25 @@ An amber ↻ marks a size retry. A ✓ appears only after success, with the fina
 
 Set `NO_COLOR` to disable color. Redirected output and `TERM=dumb` use plain text lines. For scripts, use `-status` to read JSON.
 
-## Queue status
+## Manage the queue
 
-The first instance processes requests in order. Later invocations exit successfully as soon as the queue accepts their requests. Each request resolves relative paths, including `--video-path`, from the directory where you submitted it.
+The first instance processes requests one at a time in submission order by default. Later invocations exit successfully as soon as the queue accepts their requests. Each request resolves relative paths, including `--video-path`, from the directory where you submitted it.
+
+Run `pwebm --queue` in another terminal. For example, two episodes and a short clip might look like this.
+
+```text
+#1  encoding  episode-01.mkv
+#2  waiting   episode-02.mkv
+#3  waiting   clip.webm [12 – 20]
+```
+
+Use `pwebm --prioritize 3` to encode the clip as soon as the current episode finishes. The other waiting requests keep their relative order. For generated outputs the list shows the first input name. IDs stay with each request until it leaves the queue and restart at 1 in a new main instance. Check the list again before acting on an old ID.
+
+- `pwebm --pause-queue` lets the active request finish all passes and retries. New requests can still join. Run `pwebm --resume-queue` to continue. An empty queue exits even when paused.
+- `pwebm --cancel 2` removes just that request. Cancelling an active encode stops FFmpeg. Staged WebMs preserve an existing destination, but direct outputs such as MKVs can be left incomplete. Use `pwebm -kill` to stop the whole queue.
+- Controls apply immediately to the running instance. Check dependencies before cancelling or reordering. If one request reads another’s output, keep the producer first.
+
+## Queue status
 
 Run `pwebm -status` from another terminal to print one JSON snapshot to stdout. This example shows the first of two requests on its first attempt.
 
@@ -165,7 +186,7 @@ Run `pwebm -status` from another terminal to print one JSON snapshot to stdout. 
 }
 ```
 
-During encoding, `current` is the request number starting at 1. `total` counts all requests accepted by this instance, including completed requests. It increases as soon as a request joins the queue, even between FFmpeg progress updates.
+During encoding, `current` is the position in execution order starting at 1. Use the ID from `--queue` for controls. `total` counts started requests (including completed, failed or cancelled encodes) plus waiting requests. It updates immediately when requests join or a waiting request is removed. While paused between requests, `-status` returns `IDLE`.
 
 | `stage` | Fields besides `stage` |
 | --- | --- |

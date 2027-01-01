@@ -144,6 +144,16 @@ async function checkListener(output: string) {
     helper.press("ctrl+o");
     assert.deepEqual(helper.calls[0].args, ["pwebm", "-i", "input clip.mkv", queued]);
     run([...bun, ...helper.calls[0].args.slice(1)]);
+    run([...bun, "--pause-queue"]);
+    run([...bun, "-i", "input clip.mkv", "remove.webm"]);
+    const list = run([...bun, "--queue"]).stdout.trim().split(/\r?\n/);
+    assert.deepEqual(list, [
+      "Queue paused", "#1  encoding  " + output + " [0 – 1]",
+      "#2  waiting   " + queued, "#3  waiting   remove.webm",
+    ]);
+    run([...bun, "--cancel", "3"]);
+    run([...bun, "--prioritize", "2"]);
+    run([...bun, "--resume-queue"]);
     const status = run([...bun, "-status"]);
     helper.tick(status.stdout);
     assert.deepEqual(helper.calls[1].args, ["pwebm", "-status"]);

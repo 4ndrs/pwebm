@@ -273,6 +273,156 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
     }
   }, 15_000);
 
+  function holdQueue() {
+    expect(run("mkfifo", "input.fifo").status).toBe(0);
+    return Bun.spawn(
+      [process.execPath, cli, "-i", "input.fifo", "-to", "1", "active.webm"],
+      { ...sandbox(), stdout: "ignore", stderr: "pipe" },
+    );
+  }
+
+  test("queue lists stable IDs and safe names for active and waiting requests", async () => {
+    const main = holdQueue();
+    await withQueue(main, async () => {
+      expect(pwebm("-i", "one.mkv", "line\n\x1b[31m.webm").status).toBe(0);
+      expect(pwebm("-i", "episode.mkv", "-ss", "12", "-to", "15").status).toBe(0);
+      const list = pwebm("--queue");
+      expect(list.status, list.stderr).toBe(0);
+      expect(list.stdout.trim().split("\n")).toEqual([
+        "#1  encoding  active.webm [0 – 1]",
+        "#2  waiting   line��[31m.webm",
+        "#3  waiting   episode.mkv [12 – 15]",
+      ]);
+    });
+  }, 20_000);
+
+  test("priority moves a waiting clip next without renumbering or interrupting the active job", async () => {
+    const main = holdQueue();
+    await withQueue(main, async () => {
+      for (const clip of ["episode", "short", "last"]) {
+        expect(pwebm("-i", "input.mkv", clip + ".webm").status).toBe(0);
+      }
+      expect(pwebm("--prioritize", "1").status).toBe(1);
+      expect(pwebm("--prioritize", "3").status).toBe(0);
+      expect(pwebm("--queue").stdout.match(/#\d+/g)).toEqual(["#1", "#3", "#2", "#4"]);
+      expect(JSON.parse(pwebm("-status").stdout)).toMatchObject({ current: 1, total: 4 });
+    });
+  }, 20_000);
+
+  test("cancel removes only the named waiting request and never reuses its ID", async () => {
+    const main = holdQueue();
+    await withQueue(main, async () => {
+      expect(pwebm("-i", "input.mkv", "later.webm").status).toBe(0);
+      for (const args of [[], ["2.0"], ["2", "3"], ["0"], ["99"]]) {
+        expect(pwebm("--cancel", ...args).status).toBe(1);
+      }
+      expect(pwebm("--cancel", "2").status).toBe(0);
+      expect(pwebm("-i", "input.mkv", "new.webm").status).toBe(0);
+      expect(pwebm("--cancel", "2").status).toBe(1);
+      expect(pwebm("--queue").stdout.match(/#\d+/g)).toEqual(["#1", "#3"]);
+      expect(JSON.parse(pwebm("-status").stdout)).toMatchObject({ current: 1, total: 2 });
+    });
+  }, 20_000);
+
+  test("cancel stops only the active encode, cleans staging and lets the next WebM finish", async () => {
+    createInput();
+    writeFileSync(join(home, "active.webm"), "original");
+    const main = holdQueue();
+    await withQueue(main, async () => {
+      expect(pwebm("-i", "input.mkv", "next.webm").status).toBe(0);
+      const cancel = pwebm("--cancel", "1");
+      expect(cancel.status, cancel.stderr).toBe(0);
+      expect(await main.exited).toBe(0);
+      expectVideo("next.webm", "vp9");
+      expect(readFileSync(join(home, "active.webm"), "utf8")).toBe("original");
+      expect(passLogEntries()).toEqual([]);
+      expect(readdirSync(home).filter(name => name.startsWith(".pwebm-"))).toEqual([]);
+    });
+  }, 20_000);
+
+  test("pause finishes the active request, holds new work and resumes in the chosen order", async () => {
+    createInput();
+    expect(run("mkfifo", "input.fifo").status).toBe(0);
+    const main = Bun.spawn(
+      [process.execPath, cli, "-i", "input.fifo", "-to", "1", "-c:v", "ffv1", "first.mkv"],
+      { ...sandbox(), stdout: "ignore", stderr: "pipe" },
+    );
+    await withQueue(main, async () => {
+      expect(pwebm("--pause-queue").status).toBe(0);
+      expect(pwebm("-i", "short.webm", "-c:v", "ffv1", "copy.mkv").status).toBe(0);
+      expect(run("sh", "-c", "cat input.mkv > input.fifo").status).toBe(0);
+      const deadline = Date.now() + 5000;
+      while (pwebm("--queue").stdout.includes("encoding") && Date.now() < deadline) await Bun.sleep(20);
+      expectVideo("first.mkv", "ffv1");
+      expect(pwebm("--queue").stdout).toContain("Queue paused");
+      expect(JSON.parse(pwebm("-status").stdout)).toEqual({ stage: "IDLE" });
+      expect(pwebm("-i", "first.mkv", "short.webm").status).toBe(0);
+      expect(pwebm("--prioritize", "3").status).toBe(0);
+      expect(existsSync(join(home, "short.webm"))).toBe(false);
+      expect(pwebm("--resume-queue").status).toBe(0);
+      expect(await main.exited).toBe(0);
+      expectVideo("copy.mkv", "ffv1");
+    });
+  }, 25_000);
+
+  test.each(["cancel", "kill"])("%s closes a paused queue without starting the last request", async action => {
+    const main = holdQueue();
+    await withQueue(main, async () => {
+      expect(pwebm("-i", "missing.mkv", "never.webm").status).toBe(0);
+      expect(pwebm("--pause-queue").status).toBe(0);
+      expect(pwebm("--cancel", "1").status).toBe(0);
+      expect(pwebm("--queue").stdout).toContain("#2  waiting");
+      expect(pwebm(...(action === "kill" ? ["-kill"] : ["--cancel", "2"])).status).toBe(0);
+      await Promise.race([main.exited, Bun.sleep(2000)]);
+      expect(main.exitCode).toBe(0);
+      expect(existsSync(join(home, "pwebm.sock"))).toBe(false);
+    });
+  }, 20_000);
+
+  test("queue hides credentials and query strings in remote input names", async () => {
+    const main = holdQueue();
+    await withQueue(main, async () => {
+      expect(pwebm("-i", "https://user:private@example.test/clip.mkv?key=private").status).toBe(0);
+      const list = pwebm("--queue");
+      expect(list.stdout).toContain("clip.mkv");
+      expect(list.stdout).not.toContain("private");
+    });
+  }, 20_000);
+
+  test("cancel a blocked metadata probe and resume the next encode at position two", async () => {
+    expect(run("mkfifo", "input.fifo").status).toBe(0);
+    const main = Bun.spawn([process.execPath, cli, "-i", "input.fifo", "first.webm"], {
+      ...sandbox(), stdout: "ignore", stderr: "pipe",
+    });
+    await withQueue(main, async () => {
+      const queued = spawnSync(process.execPath, [cli, "-i", "input.fifo", "-to", "1", "second.webm"], {
+        ...sandbox(), timeout: 3000,
+      });
+      if (queued.error) {
+        // Release an older CLI blocked in synchronous FFprobe before failing.
+        run("sh", "-c", "echo invalid > input.fifo");
+        throw queued.error;
+      }
+      expect(queued.status).toBe(0);
+      expect(pwebm("--pause-queue").status).toBe(0);
+      expect(pwebm("--cancel", "1").status).toBe(0);
+      expect(pwebm("--resume-queue").status).toBe(0);
+      expect(JSON.parse(pwebm("-status").stdout)).toEqual({
+        stage: "FIRST-PASS", current: 2, total: 2, tries: 1,
+      });
+      expect(pwebm("--cancel", "2").status).toBe(0);
+      expect(await main.exited).toBe(0);
+    });
+  }, 20_000);
+
+  test("queue keeps input and output seek ranges separate", async () => {
+    const main = holdQueue();
+    await withQueue(main, async () => {
+      expect(pwebm("-ss", "60", "-i", "episode.mkv", "-to", "4").status).toBe(0);
+      expect(pwebm("--queue").stdout).toContain("episode.mkv [input 60 – end] [output 0 – 4]");
+    });
+  }, 20_000);
+
   test("status includes newly queued requests before the active pass advances", async () => {
     // Hold FFmpeg at the first pass without relying on encoding speed.
     const terminal = join(home, "terminal");

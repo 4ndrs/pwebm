@@ -37,6 +37,12 @@ const startListener = () => {
         const { type, data } = parsedData.data;
 
         switch (type) {
+          case "queue":
+            socket.end(JSON.stringify({
+              type: "queue",
+              ...await queue.control(data),
+            } satisfies ResponseSchema));
+            break;
           case "kill":
             logger.info("Received kill signal, aborting the queue");
 
@@ -76,8 +82,6 @@ const startListener = () => {
           default:
             assertNever(type);
         }
-
-        socket.end();
       },
     },
   });

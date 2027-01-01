@@ -36,8 +36,23 @@ const StatusFAILResponse = z.object({
 
 const StatusResponse = z.union([StatusOKResponse, StatusFAILResponse]);
 
-export const IPCSchema = z.union([KillRequest, StatusRequest, EnqueueRequest]);
-export const ResponseSchema = z.union([SimpleResponse, StatusResponse]);
+export const QueueAction = z.enum(["--queue", "--pause-queue", "--resume-queue"]);
+export const RequestAction = z.enum(["--prioritize", "--cancel"]);
+export const QueueCommand = z.union([
+  z.object({ action: QueueAction }),
+  z.object({ action: RequestAction, id: z.number().int().positive() }),
+]);
+export type QueueCommand = z.infer<typeof QueueCommand>;
+
+const QueueRequest = z.object({ type: z.literal("queue"), data: QueueCommand });
+const QueueResponse = z.object({
+  type: z.literal("queue"),
+  success: z.boolean(),
+  message: z.string(),
+});
+
+export const IPCSchema = z.union([QueueRequest, KillRequest, StatusRequest, EnqueueRequest]);
+export const ResponseSchema = z.union([QueueResponse, SimpleResponse, StatusResponse]);
 
 export type IPCSchema = z.infer<typeof IPCSchema>;
 export type ResponseSchema = z.infer<typeof ResponseSchema>;
