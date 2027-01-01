@@ -171,6 +171,11 @@ async function checkListener(output: string) {
     assert.match(helper.feedback.at(-1)!, /Encoding queue[\s\S]*}Ended$/);
     verifyVideo(output);
     verifyVideo(queued);
+    const history = run([...bun, "--history"]).stdout.trim().split(/\r?\n/);
+    assert.ok(history[0].includes("completed  " + queued + "  "));
+    assert.ok(history[1].includes("completed  " + output + "  "));
+    assert.ok(history[2].includes("cancelled  remove.webm"));
+    assert.ok(history.at(-1)!.includes("failed  bad.webm"));
     const lines = await progress;
     assert.doesNotMatch(lines, /\x1b|━/);
     assert.match(lines, /Encoding 1 of 2: Processing the first pass\r?\n/);

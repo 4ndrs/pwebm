@@ -6,6 +6,9 @@
   from other invocations, including status and cancellation.
 - **Queue** — The ordered set of encoding requests processed one at a time
   by the main instance.
+- **History entry** — The saved outcome of one completed, failed or cancelled
+  request, including all its attempts. Its ID stays valid across queue sessions
+  until the entry is cleared or expires.
 - **Size limit** — The target maximum WebM output size in MiB. Zero disables
   the limit. The limit applies to the whole output file.
 - **Attempt** — One try at encoding a request. An oversized WebM can trigger

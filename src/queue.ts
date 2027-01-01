@@ -1,12 +1,15 @@
+import { seekRange } from "./request";
 import type { QueueCommand } from "./schema/ipc";
 import { basename } from "node:path";
 import { safeText, interactive, TerminalProgress, type Pass } from "./terminal";
 import { EncodingError } from "./encoding-error";
 import { ffmpeg } from "./ffmpeg";
 import { logger } from "./logger";
-import { ArgsSchema } from "./schema/args";
+import type { ArgsSchema } from "./schema/args";
+import { parsedArgs } from "./args";
+import { recordHistory, type HistoryRequest } from "./history";
 
-type Request = { id: number; args: ArgsSchema };
+type Request = HistoryRequest & { id: number };
 
 const store: {
   active?: Request;
@@ -28,12 +31,14 @@ let terminal: TerminalProgress | undefined;
 let refresh: (() => void) | undefined;
 
 const start = (file: string, encoder: string, args: ArgsSchema) => {
+  if (store.active) store.active.file = file;
   if (interactive) {
     terminal = new TerminalProgress(file, encoder, args, () => `${getProcessedCount()}/${store.total}`);
   }
 };
 
 const showProgress = (pass: Pass, tries = 1, percentage?: number) => {
+  if (store.active) store.active.attempts = tries;
   const percent = percentage === undefined ? undefined : Math.max(0, Math.min(99, percentage));
   const message = percent === undefined ? `Processing the ${pass} pass` : `${percent}%`;
   const render = (onlyConsole: boolean) => {
@@ -55,21 +60,25 @@ const done = () => {
 };
 
 const push = (args: ArgsSchema) => {
-  store.queue.push({ id: store.nextId++, args });
+  if (parsedArgs.noLogFile) args.noHistory = true;
+  store.queue.push({ id: store.nextId++, args, attempts: 0 });
   store.total++;
   if (!store.abort) refresh?.();
 };
 
 const abortProcessing = async () => {
-  if (!store.processing) {
+  if (!store.processing || store.abort) {
     return;
   }
 
   store.abort = true;
   store.pause?.resolve();
-
   terminal?.clear();
-  await ffmpeg.kill();
+  const stopped = ffmpeg.kill();
+  const cancelled = store.queue.splice(0);
+  if (store.active) cancelled.push(store.active);
+  recordHistory(cancelled, "cancelled");
+  await stopped;
 };
 
 const processQueue = async () => {
@@ -92,14 +101,17 @@ const processQueue = async () => {
 
     const current = store.queue.shift()!;
     store.active = current;
+    current.started = performance.now();
     try {
-      await ffmpeg.encode(current.args);
+      const outcome = await ffmpeg.encode(current.args);
+      if (!store.abort) recordHistory(current, outcome);
     } catch (error) {
       terminal?.clear();
       if (!(error instanceof EncodingError)) {
         throw error;
       }
 
+      if (!store.abort) recordHistory(current, error);
       const output = terminal ? terminal.name + ": " : "";
       logger.error(`${getStatus()}: ${output}${error.message}`);
       process.exitCode = 1;
@@ -117,11 +129,6 @@ const processQueue = async () => {
 const getTotalCount = () => store.total;
 const getProcessedCount = () => store.total - store.queue.length;
 const getStatus = () => `Encoding ${getProcessedCount()} of ${store.total}`;
-
-function seekRange(seek?: ArgsSchema["output"]) {
-  if (!seek?.startTime && !seek?.stopTime) return "";
-  return `${seek.startTime ?? "0"} – ${seek.stopTime ?? "end"}`;
-}
 
 function describe({ id, args }: Request) {
   const input = args.inputs[0];
@@ -167,6 +174,7 @@ async function control(command: QueueCommand) {
   const [request] = store.queue.splice(index, 1);
   if (command.action === "--cancel") {
     store.total--;
+    recordHistory(request, "cancelled");
     if (!store.queue.length && !store.active) store.pause?.resolve();
     refresh?.();
     return { success: true, message: `Cancelled request #${id}` };

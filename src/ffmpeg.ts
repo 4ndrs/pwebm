@@ -1,3 +1,4 @@
+import { videoEncoder, isWebm } from "./request";
 import { EncodingError } from "./encoding-error";
 import { createPassLogs, stageWebmOutput } from "./webm-output";
 import { interactive } from "./terminal";
@@ -31,9 +32,10 @@ function formatSize(bytes: number) {
   return `${Number(bytes.toFixed(bytes < 10 ? 2 : 1))} ${units[unit]}`;
 }
 
-const encode = async (args: ArgsSchema) => {
+const encode = async (args: ArgsSchema): Promise<"cancelled" | "completed"> => {
   try {
     await encodeRequest(args);
+    return forceKilled ? "cancelled" : "completed";
   } finally {
     status.reset();
     activeProcess = undefined;
@@ -74,13 +76,12 @@ const encodeRequest = async (args: ArgsSchema) => {
   const vf = args.vf ? ["-vf", args.vf] : [];
   const extraParams = args.extraParams || [];
 
-  const override = extraParams.lastIndexOf("-c:v");
-  const encoder = override === -1 ? args.encoder : extraParams[override + 1];
+  const encoder = videoEncoder(args);
   if (!encoder) {
-    throw new EncodingError("Missing video encoder after -c:v");
+    throw new EncodingError("Missing video encoder after -c:v", "Missing video encoder");
   }
 
-  const isWebmEncoder = encoder.includes("libvpx");
+  const isWebmEncoder = isWebm(encoder);
 
   const outFile =
     args.output?.file ||
@@ -167,7 +168,7 @@ const encodeRequest = async (args: ArgsSchema) => {
       try {
         accessSync(file, constants.R_OK);
       } catch {
-        throw new EncodingError(`Cannot read subtitle file: ${args.subs}`);
+        throw new EncodingError(`Cannot read subtitle file: ${args.subs}`, "Could not read subtitles");
       }
     }
 
@@ -233,6 +234,7 @@ const encodeRequest = async (args: ArgsSchema) => {
     throw new EncodingError(
       "Cannot verify the complete WebM size on direct output. " +
         "Use a regular local file or disable the limit with --size-limit 0.",
+      "Cannot verify the size of direct output",
     );
   }
 
@@ -368,6 +370,7 @@ const encodeRequest = async (args: ArgsSchema) => {
             : decision.audioTooLarge
               ? "Output audio leaves no usable video bitrate. Lower the audio bitrate, increase the limit or use --size-limit 0 to disable it."
               : "Increase the limit or use --size-limit 0 to disable it."),
+        decision.audioTooLarge ? "Could not meet the size limit with this audio" : "Could not meet the size limit",
       );
     }
 
@@ -407,7 +410,7 @@ const runPass = async (
   try {
     child = Bun.spawn({ cmd, cwd, stderr: "pipe" });
   } catch (error) {
-    throw new EncodingError(`Could not start FFmpeg for the ${pass} pass: ${error}`);
+    throw new EncodingError(`Could not start FFmpeg for the ${pass} pass: ${error}`, "Could not start FFmpeg");
   }
   activeProcess = child;
 
@@ -428,6 +431,7 @@ const runPass = async (
   if (code !== 0 && !forceKilled && !oversizedBytes) {
     throw new EncodingError(
       `FFmpeg failed during the ${pass} pass (exit code ${code}).\n${stderr.trimEnd()}`,
+      `FFmpeg failed during the ${pass} pass`,
     );
   }
   return oversizedBytes;
@@ -560,7 +564,7 @@ const deduceDuration = async (args: ArgsSchema) => {
   const { data: metadata, error } = await getInputMetadata(args);
   if (forceKilled) return { duration: undefined };
   if (error) {
-    throw new EncodingError("Error reading the input metadata: " + error.message);
+    throw new EncodingError("Error reading the input metadata: " + error.message, "Could not read input metadata");
   }
 
   // The longest input is only a usable estimate if every input has a known end.

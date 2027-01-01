@@ -273,10 +273,164 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
     }
   }, 15_000);
 
-  function holdQueue() {
+  test("history shows the completed output after the queue exits", () => {
+    expect(pwebm("--history").stdout.trim()).toBe("No encoding history.");
+    createInput();
+    const result = pwebm("-i", "input.mkv", "-to", "1", "clip.webm");
+    expect(result.status, result.stderr).toBe(0);
+    const list = pwebm("--history");
+    expect(list.status, list.stderr).toBe(0);
+    expect(list.stdout).toMatch(/#1 +completed +clip\.webm +[\d.]+ KiB/);
+    const detail = pwebm("--show", "1");
+    expect(detail.status, detail.stderr).toBe(0);
+    expect(detail.stdout).toContain(statSync(join(home, "clip.webm")).size + " bytes");
+    expect(detail.stdout).toContain("Output range  0 – 1");
+    expect(detail.stdout).toContain("Size limit  4 MiB");
+    expect(detail.stdout).toContain("Attempts  1");
+    expect(detail.stdout).toMatch(/Elapsed  \d+\.\d+ s/);
+    expect(pwebm("-status").status).toBe(1);
+  });
+
+  test("history separates failed encodes from automatic size attempts", () => {
+    createInput();
+    const small = pwebm("-ss", "0", "-i", "input.mkv", "-crf", "10", "-sl", "0.01", "small.webm");
+    expect(small.status, small.stderr).toBe(0);
+    expect(pwebm("--show", "1").stdout).toContain("Input range  0 – end");
+    expect(pwebm("--show", "1").stdout).toMatch(/Attempts  ([2-9]|10)\b/);
+    expect(pwebm("-i", "missing.mkv", "never.webm").status).toBe(1);
+    writeFileSync(join(home, "existing.webm"), "original");
+    expect(pwebm("-i", "input.mkv", "-sl", "1e-8", "existing.webm").status).toBe(1);
+    const list = pwebm("--history").stdout.trim().split("\n");
+    expect(list).toHaveLength(3);
+    expect(list[0]).toContain("#3  failed  existing.webm");
+    expect(list[1]).toContain("#2  failed  never.webm");
+    expect(list[2]).toContain("#1  completed  small.webm");
+    expect(pwebm("--show", "2").stdout).toContain("Could not read input metadata");
+    const detail = pwebm("--show", "3").stdout;
+    expect(detail).toContain("Could not meet the size limit");
+    expect(detail).not.toContain("8 bytes");
+  });
+
+  test.each(["--cancel", "-kill"])("history records active and waiting cancellations once with %s", async action => {
+    const main = holdQueue();
+    await withQueue(main, async () => {
+      expect(pwebm("-i", "later.mkv", "waiting.webm").status).toBe(0);
+      if (action === "--cancel") {
+        expect(pwebm("--cancel", "2").status).toBe(0);
+        expect(pwebm("--cancel", "1").status).toBe(0);
+      } else {
+        expect(pwebm("-kill").status).toBe(0);
+      }
+      await main.exited;
+      const lines = pwebm("--history").stdout.trim().split("\n");
+      expect(lines).toHaveLength(2);
+      expect(lines[0]).toContain("cancelled  active.webm");
+      expect(lines[1]).toContain("cancelled  waiting.webm");
+      expect(pwebm("--show", "1").stdout).toContain("Attempts  0");
+      expect(pwebm("--show", "2").stdout).toContain("Attempts  1");
+    });
+  }, 20_000);
+
+  test("history respects per-request opt-outs and hides private arguments", async () => {
+    const main = holdQueue();
+    await withQueue(main, async () => {
+      for (const flag of ["--no-history", "--no-log-file"]) {
+        expect(pwebm(flag, "-i", "private.mkv", "private.webm").status).toBe(0);
+      }
+      expect(pwebm("-ss", "secret", "-i", "missing.mkv", "https://secret@invalid/out?key=secret").status).toBe(0);
+      expect(pwebm("-i", "missing.mkv", join(home, "a\nb.webm")).status).toBe(0);
+      expect(pwebm("--cancel", "1").status).toBe(0);
+      expect(await main.exited).toBe(1);
+    });
+    const list = pwebm("--history").stdout;
+    expect(list.trim().split("\n")).toHaveLength(3);
+    expect(list).toContain("a�b.webm");
+    expect(list).not.toContain(home);
+    expect(list).not.toContain("private");
+    const detail = pwebm("--show", "2");
+    expect(detail.status).toBe(0);
+    expect(list + detail.stdout).not.toMatch(/secret|https:|missing\.mkv/);
+    expect(pwebm("-i", "missing.mkv", "file:///tmp/clip.webm?token=secret").status).toBe(1);
+    expect(pwebm("--history").stdout).not.toContain("secret");
+  }, 20_000);
+
+  test("history explains output failures without exposing the destination directory", () => {
+    createInput();
+    expect(pwebm("-i", "input.mkv", "unavailable/clip.webm").status).toBe(1);
+    const detail = pwebm("--show", "1").stdout;
+    expect(detail).toContain("Could not prepare output");
+    expect(detail).not.toContain("unavailable");
+  });
+
+  test("history omits the WebM limit for a failed single-pass probe", () => {
+    expect(pwebm("-i", "missing.mkv", "output.mkv", "-ep", "-c:v", "ffv1").status).toBe(1);
+    const detail = pwebm("--show", "1").stdout;
+    expect(detail).toContain("failed  output.mkv");
+    expect(detail).not.toContain("Size limit");
+  });
+
+  test("terminal history keeps long names on one line and honors NO_COLOR", async () => {
+    const name = "long-字幕-".repeat(10) + ".webm";
+    expect(pwebm("-i", "missing.mkv", name).status).toBe(1);
+    const list = await terminalEncode(["--history"], 48);
+    expect(list.code).toBe(0);
+    expect(list.text).toContain("\x1b[91m");
+    expect(Bun.stringWidth(Bun.stripANSI(list.text).trim())).toBeLessThan(48);
+    const plain = await terminalEncode(["--history"], 48, { NO_COLOR: "1" });
+    expect(plain.text).toBe(Bun.stripANSI(list.text));
+    expect(pwebm("--history").stdout).toContain(name);
+  });
+
+  test("history retention and clearing never reuse IDs or delete media", () => {
+    configure("historyLimit = 1");
+    createInput();
+    expect(pwebm("-i", "input.mkv", "saved.webm").status).toBe(0);
+    expect(pwebm("-i", "missing.mkv").status).toBe(1);
+    expect(pwebm("--history").stdout.trim().split("\n")).toHaveLength(1);
+    expect(pwebm("--show", "1").status).toBe(1);
+    for (const args of [["--clear-history", "1"], ["--history", "1"], ["--show"], ["--show", "2e0"]]) {
+      expect(pwebm(...args).status).toBe(1);
+    }
+    expect(pwebm("--show", "2").status).toBe(0);
+    expect(pwebm("--clear-history").status).toBe(0);
+    expect(pwebm("--history").stdout.trim()).toBe("No encoding history.");
+    expectVideo("saved.webm", "vp9");
+    configure("historyLimit = 0");
+    expect(pwebm("-i", "missing.mkv").status).toBe(1);
+    expect(pwebm("--history").stdout.trim()).toBe("No encoding history.");
+    configure("");
+    expect(pwebm("-i", "missing.mkv").status).toBe(1);
+    expect(pwebm("--history").stdout).toContain("#3  failed");
+  });
+
+  test("unavailable history leaves the queue and encode exit codes intact", () => {
+    configure("");
+    mkdirSync(join(home, ".config", "pwebm", "history.sqlite"));
+    createInput();
+    const result = pwebm("-i", "input.mkv", "saved.webm");
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr).toContain("Could not save encoding history");
+    expectVideo("saved.webm", "vp9");
+    const list = pwebm("--history");
+    expect(list.status).toBe(1);
+    expect(list.stderr.trim()).toBe("Could not access encoding history.");
+    expect(pwebm("--clear-history").status).toBe(1);
+  });
+
+  test("history stays off across a queue started without file logging", async () => {
+    const main = holdQueue("--no-log-file");
+    await withQueue(main, async () => {
+      expect(pwebm("-i", "missing.mkv").status).toBe(0);
+      expect(pwebm("--cancel", "1").status).toBe(0);
+      expect(await main.exited).toBe(1);
+      expect(pwebm("--history").stdout.trim()).toBe("No encoding history.");
+    });
+  }, 20_000);
+
+  function holdQueue(...flags: string[]) {
     expect(run("mkfifo", "input.fifo").status).toBe(0);
     return Bun.spawn(
-      [process.execPath, cli, "-i", "input.fifo", "-to", "1", "active.webm"],
+      [process.execPath, cli, ...flags, "-i", "input.fifo", "-to", "1", "active.webm"],
       { ...sandbox(), stdout: "ignore", stderr: "pipe" },
     );
   }
