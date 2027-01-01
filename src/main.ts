@@ -1,3 +1,4 @@
+import { ffmpeg } from "./ffmpeg";
 import { queue } from "./queue";
 import { logger } from "./logger";
 import { CLI_NAME } from "./constants";
@@ -63,6 +64,9 @@ try {
   if (!ffmpegProcess.success) {
     throw new Error(ffmpegProcess.stderr.toString());
   }
+  // FFmpeg 6 introduced per-stream mux statistics (libavformat 60).
+  const version = /^libavformat\s+(\d+)\./m.exec(ffmpegProcess.stdout.toString());
+  ffmpeg.hasMuxStats = Number(version?.[1]) >= 60;
 } catch (error) {
   logger.error(
     "Error checking ffmpeg executable" +
