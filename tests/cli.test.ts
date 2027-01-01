@@ -215,7 +215,7 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
     expect(text).not.toContain("\x1b[2J");
     expect(text).not.toMatch(/\x1b\[[0-9;]*m/);
     expect(text).toContain("▂▆▄ 雪�[2J�clip.mkv  ffv1");
-    expect(text).toContain("1/1  single pass");
+    expect(text).toContain("0%  single pass");
     expect(text).toContain("✓ 1/1  雪�[2J�clip.mkv");
   });
 
@@ -1362,6 +1362,60 @@ exec "$REAL_FFMPEG" "$@"
     // 0.001 MiB over 500.4 ms gives 16,763 bits/s. Rounding to 500 ms gives 16,777.
     expect(encoded.stderr).toContain("Retrying with bitrate 16.76K");
   }, 30_000);
+
+  test.each([
+    ["-ss", "1.5", "ffv1"], ["-to", "0.5", "ffv1"], ["-ss", "1.5", "libvpx-vp9"],
+  ])("live status measures only the selected range with %s %s and %s", async (flag, mark, encoder) => {
+    createAudioInput();
+    writeFileSync(join(home, "ffmpeg"), `#!/bin/sh
+set -eu
+[ "$2" != -version ] || exit 0
+case " $* " in
+  *" -pass 1 "*) exit 0 ;;
+esac
+wait_for_file() {
+  while [ ! -f "$1" ]; do
+    [ -d "$HOME" ] && kill -0 "$PPID" || exit 1
+    sleep 0.02
+  done
+}
+printf '%s\\n' "$@" > arguments
+touch ready
+wait_for_file start
+printf 'total_size=N/A\\nout_time_'
+sleep 0.1
+printf 'us=250000\\nprogress=continue\\n'
+wait_for_file advance
+printf 'total_size=1024\\nout_time_us=1100000\\nprogress=continue\\n'
+wait_for_file finish
+`, { mode: 0o700 });
+    const { cwd, env } = sandbox();
+    const main = Bun.spawn([process.execPath, cli, "-i", "audio.mkv", flag, mark, "-c:v", encoder, "out.mkv"], {
+      cwd, env: { ...env, PATH: `${home}:${env.PATH}` }, stdout: "pipe", stderr: "pipe",
+    });
+    await withQueue(main, async () => {
+      const waitFor = async (check: () => boolean) => {
+        const deadline = Date.now() + 3000;
+        while (!check() && Date.now() < deadline) await Bun.sleep(20);
+      };
+      try {
+        await waitFor(() => existsSync(join(home, "ready")));
+        const snapshot = () => JSON.parse(pwebm("-status").stdout);
+        const initial = snapshot();
+        writeFileSync(join(home, "start"), "");
+        await waitFor(() => snapshot().percentage > 0);
+        expect(readFileSync(join(home, "arguments"), "utf8")).toContain(`-i\naudio.mkv\n${flag}\n${mark}\n`);
+        expect(snapshot().percentage).toBe(50);
+        expect(initial.percentage).toBe(0);
+        writeFileSync(join(home, "advance"), "");
+        await waitFor(() => snapshot().percentage !== 50);
+        expect(snapshot().percentage).toBe(99);
+      } finally {
+        for (const file of ["start", "advance", "finish"]) writeFileSync(join(home, file), "");
+        await main.exited;
+      }
+    });
+  }, 15_000);
 
   test("unknown duration omits live progress and a failed limit leaves the queue running", async () => {
     createInput("-live", "1");

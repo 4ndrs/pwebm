@@ -209,7 +209,11 @@ For example, halfway through the second pass of the first retry, the same reques
 }
 ```
 
-`percentage` describes the current pass and can be absent until FFmpeg reports progress.
+`percentage` describes the current pass. Single-pass and second-pass progress start at 0 when
+the duration is known and reach 100 only after FFmpeg succeeds. With only
+an end mark, progress runs from the beginning to that mark. With only a start
+mark, pwebm subtracts it from the duration reported by FFprobe. Without a
+known end, live status omits the percentage.
 
 If no main instance is running, `pwebm -status` exits with code 1 and prints no JSON. Scripts should check the exit code before parsing stdout.
 

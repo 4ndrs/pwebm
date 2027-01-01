@@ -3,14 +3,8 @@ import { z } from "zod";
 export const ProgressSchema = z
   .object({
     progress: z.union([z.literal("continue"), z.literal("end")]),
-    total_size: z
-      .string()
-      .transform(Number)
-      .refine((value) => !isNaN(value), { message: "Invalid number" }),
-    out_time_us: z
-      .string()
-      .transform(Number)
-      .refine((value) => !isNaN(value), { message: "Invalid number" }),
+    total_size: z.coerce.number().finite().optional().catch(undefined),
+    out_time_us: z.coerce.number().finite(),
   })
   .transform((data) => ({
     outTime: data.out_time_us / 1_000_000, // seconds

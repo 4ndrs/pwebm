@@ -126,28 +126,9 @@ const encodeRequest = async (args: ArgsSchema) => {
       "-y",
     ];
 
-    queue.showProgress("single");
-
-    status.updateSinglePass();
-
+    const report = startProgress("single", duration);
     logger.info("Executing: " + cmd.join(" "));
-
-    let previousProgressPercentage = 0;
-    await runPass("single", cmd, args.cwd, (progress) => {
-      if (duration === undefined) return;
-      const newProgressPercentage = Math.trunc(
-        (progress.outTime * 100) / duration,
-      );
-
-      if (Number.isFinite(newProgressPercentage) && newProgressPercentage !== previousProgressPercentage) {
-        // only log unique percentage progress
-        queue.showProgress("single", 1, newProgressPercentage);
-
-        status.updateSinglePass(newProgressPercentage);
-
-        previousProgressPercentage = newProgressPercentage;
-      }
-    });
+    await runPass("single", cmd, args.cwd, report);
 
     if (forceKilled) {
       return;
@@ -290,29 +271,13 @@ const encodeRequest = async (args: ArgsSchema) => {
       return;
     }
 
-    queue.showProgress("second", triesCount);
-
-    status.updateSecondPass(undefined, triesCount);
-
+    const report = startProgress("second", duration, triesCount);
     logger.info("Executing: " + secondPassCmd.join(" "));
 
-    let previousProgressPercentage = 0;
     let progressEnded = false;
     const onProgress = (progress: ProgressSchema) => {
       progressEnded = progress.progress === "end";
-      if (duration === undefined) return;
-      const newProgressPercentage = Math.trunc(
-        (progress.outTime * 100) / duration,
-      );
-
-      if (Number.isFinite(newProgressPercentage) && newProgressPercentage !== previousProgressPercentage) {
-        // only log unique percentage progress
-        queue.showProgress("second", triesCount, newProgressPercentage);
-
-        status.updateSecondPass(newProgressPercentage, triesCount);
-
-        previousProgressPercentage = newProgressPercentage;
-      }
+      report(progress);
     };
 
     const oversizedBytes = await runPass(
@@ -396,6 +361,26 @@ const encodeRequest = async (args: ArgsSchema) => {
   status.updateSecondPass(100, triesCount);
 };
 
+function startProgress(pass: "single" | "second", duration: number | undefined, tries = 1) {
+  function publish(percent?: number) {
+    queue.showProgress(pass, tries, percent);
+    if (pass === "single") status.updateSinglePass(percent);
+    else status.updateSecondPass(percent, tries);
+  }
+
+  let previous = 0;
+  publish(duration === undefined ? undefined : 0);
+  return ({ outTime }: ProgressSchema) => {
+    if (duration === undefined) return;
+    // Copied audio can run ahead of video. Reserve 100 for successful completion.
+    const percent = Math.min(99, Math.trunc(outTime * 100 / duration));
+    if (percent > previous) {
+      publish(percent);
+      previous = percent;
+    }
+  };
+}
+
 const runPass = async (
   pass: "single" | "first" | "second",
   cmd: string[],
@@ -418,7 +403,7 @@ const runPass = async (
     new Response(child.stderr).text(),
     processStdout(child, (progress) => {
       onProgress?.(progress);
-      if (limitInBytes !== 0 && !oversizedBytes && progress.totalSize > limitInBytes) {
+      if (limitInBytes !== 0 && !oversizedBytes && progress.totalSize !== undefined && progress.totalSize > limitInBytes) {
         oversizedBytes = progress.totalSize;
         child.kill("SIGKILL");
       }
@@ -437,29 +422,22 @@ const processStdout = async (
   process: Subprocess,
   onProgress: (progress: ProgressSchema) => void,
 ) => {
+  // Pipe reads can split one FFmpeg record or combine several records.
+  const decoder = new TextDecoder();
+  let remainder = "";
+  let fields: Record<string, string> = {};
   for await (const chunk of process.stdout) {
-    const text = new TextDecoder().decode(chunk);
-
-    const data: Record<string, string> = {};
-
-    text.split("\n").forEach((line) => {
-      const [key, value] = line.split("=");
-
-      if (!key || !value) {
-        return;
-      }
-
-      data[key.trim()] = value.trim();
-    });
-
-    const parsedProgress = ProgressSchema.safeParse(data);
-
-    if (!parsedProgress.success) {
-      // values can be N/A, skip them to keep showing the previous values
-      continue;
+    const lines = (remainder + decoder.decode(chunk, { stream: true })).split("\n");
+    remainder = lines.pop()!;
+    for (const line of lines) {
+      const [key, value] = line.trim().split("=");
+      if (!key || !value) continue;
+      fields[key] = value.trim();
+      if (key !== "progress") continue;
+      const parsed = ProgressSchema.safeParse(fields);
+      fields = {};
+      if (parsed.success) onProgress(parsed.data);
     }
-
-    onProgress(parsedProgress.data);
   }
 };
 
@@ -571,7 +549,7 @@ const deduceDuration = async (args: ArgsSchema) => {
     if (duration === undefined) return { duration, metadata };
     longest = Math.max(longest, duration);
   }
-  return { duration: longest || undefined, metadata };
+  return { duration: segmentDuration(longest, args.output?.startTime), metadata };
 };
 
 const getInputMetadata = async ({ inputs, cwd }: ArgsSchema) => {
