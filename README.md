@@ -215,6 +215,11 @@ an end mark, progress runs from the beginning to that mark. With only a start
 mark, pwebm subtracts it from the duration reported by FFprobe. Without a
 known end, live status omits the percentage.
 
+For single-pass clips starting partway through a file with output seeking,
+FFmpeg 6 and later supply the output video's own timestamps. Older versions
+and custom `-progress` or `-stats_mux_pre` options use the general progress
+report, which can run ahead when audio is copied.
+
 If no main instance is running, `pwebm -status` exits with code 1 and prints no JSON. Scripts should check the exit code before parsing stdout.
 
 If a probe, FFmpeg pass or size check fails, the main instance reports the request number and continues with the next request. It exits with code 1 after the queue drains if any request failed. Use `pwebm -kill` to stop the whole queue.

@@ -1363,6 +1363,19 @@ exec "$REAL_FFMPEG" "$@"
     expect(encoded.stderr).toContain("Retrying with bitrate 16.76K");
   }, 30_000);
 
+  test("copied audio cannot jump progress past the middle of an ending clip", () => {
+    createAudioInput();
+    const result = pwebm("-i", "audio.mkv", "-ss", "1.5", "-c:v", "ffv1", "ending.mkv");
+    expect(result.status, result.stderr).toBe(0);
+    // Six frames, starting at output time zero. FFmpeg may report the
+    // source clock for copied audio even after trimming the output.
+    expect(result.stdout).toContain("Encoding 1 of 1: 50%");
+    expect(probeStreams("ending.mkv")).toEqual([
+      { codec_name: "ffv1", nb_read_frames: "6" },
+      { codec_name: "pcm_s16le", nb_read_frames: expect.any(String) },
+    ]);
+  });
+
   test.each([
     ["-ss", "1.5", "ffv1"], ["-to", "0.5", "ffv1"], ["-ss", "1.5", "libvpx-vp9"],
   ])("live status measures only the selected range with %s %s and %s", async (flag, mark, encoder) => {

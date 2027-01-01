@@ -102,13 +102,17 @@ const encodeRequest = async (args: ArgsSchema) => {
       ? []
       : args.inputs.flatMap((_, index) => ["-map", index.toString()]);
 
+    // With output seeking, copied audio can report the source clock in
+    // -progress. Measure the first output video's timestamps instead.
+    const videoClock = ffmpeg.hasMuxStats && args.output?.startTime && duration !== undefined &&
+      !extraParams.some(arg => arg === "-progress" || arg.startsWith("-stats_mux_pre"));
     const cmd = [
       "ffmpeg",
       "-hide_banner",
-      "-progress",
-      "pipe:1",
+      ...(videoClock ? [] : ["-progress", "pipe:1"]),
       ...inputs,
       ...outputSeeking,
+      ...(videoClock ? ["-stats_mux_pre:v:0", "pipe:1", "-stats_mux_pre_fmt:v:0", "video_time={t}"] : []),
       ...mappings,
       "-c",
       "copy",
@@ -432,6 +436,11 @@ const processStdout = async (
     for (const line of lines) {
       const [key, value] = line.trim().split("=");
       if (!key || !value) continue;
+      if (key === "video_time") {
+        const outTime = Number(value);
+        if (Number.isFinite(outTime)) onProgress({ outTime, progress: "continue", totalSize: undefined });
+        continue;
+      }
       fields[key] = value.trim();
       if (key !== "progress") continue;
       const parsed = ProgressSchema.safeParse(fields);
@@ -606,4 +615,4 @@ const getInputMetadata = async ({ inputs, cwd }: ArgsSchema) => {
   };
 };
 
-export const ffmpeg = { kill, encode };
+export const ffmpeg = { kill, encode, hasMuxStats: false };
