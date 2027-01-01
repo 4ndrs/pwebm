@@ -21,6 +21,12 @@ encoding. You can close the player or select another clip while the queue runs.
    cp -i pwebm-helper.js ~/.config/mpv/scripts/
    ```
 
+Only install `pwebm-helper.js` in mpv. Leave `pwebm-bridge.run` inside the
+pwebm package. On macOS and Linux the helper asks your configured executable
+for the bridge path automatically. No extra script, IPC server setting or
+background service is required. If you linked the helper to the package,
+restart mpv after upgrading. If you copied it, update that copy too.
+
 **Upgrading from the [standalone repository](https://github.com/4ndrs/pwebm-helper)**
 
 Keep `script-opts/pwebm-helper.conf` and the script name. Replace the old
@@ -102,9 +108,17 @@ statusPosition=top-left
 ```
 
 The helper checks at startup, when monitoring is enabled and after either
-encode shortcut. It runs one asynchronous `pwebm -status` at a time and
-only redraws when the panel changes. When the queue stops responding the
-panel closes and polling stops. **Encoding queue · Ended** means the
+encode shortcut. On macOS and Linux, mpv starts one Bun bridge for the
+monitor. It receives the current snapshot and subsequent changes over a
+persistent connection, including requests queued by another player.
+Hiding the panel, closing mpv or finishing the queue stops the bridge.
+The encoding queue runs independently.
+
+On Windows, with older installations or if the bridge is unavailable, the
+helper falls back to one asynchronous `pwebm -status` at a time, at most
+twice per second. Both modes redraw only when the panel changes.
+
+**Encoding queue · Ended** means the
 previously monitored queue is gone. **Encoding status · Unavailable** means
 the status check failed or timed out. Neither message confirms that the
 outputs succeeded. Check the [log](../README.md#logging) for failures.
@@ -128,7 +142,7 @@ params1=--size-limit 6 --extra-params -c:a libopus -b:a 128k
 | `burnSubs` | `no` | Add `-subs` to the request. Turning this off leaves the CLI’s subtitle settings in effect. |
 | `burnSubsKeybinding` | `ctrl+v` | Toggle subtitle burning. |
 | `inputSeeking` | `no` | Put marks before the input unless `burnSubs` is enabled. |
-| `showEncodingStatus` | `no` | Poll `pwebm -status` every half second while monitoring the queue. |
+| `showEncodingStatus` | `no` | Monitor the queue at startup and after submitting clips. |
 | `showEncodingStatusKeybinding` | `ctrl+s` | Toggle monitoring. |
 | `feedbackMotion` | `yes` | Animate temporary messages. Set to `no` to show and hide them instantly. |
 | `statusDetails` | `no` | Start in detailed mode when monitoring. |
@@ -141,7 +155,7 @@ params1=--size-limit 6 --extra-params -c:a libopus -b:a 128k
 | `statusAccent` | `61E9C3` | Six RGB hex digits for the logo, progress bar and active feedback. |
 
 Double-quote individual arguments containing spaces. Put `--extra-params`
-last because everything after it goes to FFmpeg. Checking progress still starts a CLI process up to twice a second.
+last because everything after it goes to FFmpeg.
 
 ## Development
 

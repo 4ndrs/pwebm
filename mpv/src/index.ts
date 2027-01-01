@@ -124,14 +124,18 @@ mp.observe_property("display-hidpi-scale", "number", (_, scale) => {
 let generation = 0;
 const registerStatusChecker = () => {
   generation++;
-  if (statusCheckerId !== undefined) {
+  if (statusCheckerId !== undefined) return;
+  if (discovery !== undefined || bridgeId) {
+    // The detached request may start a fresh queue as this one shuts down.
+    recheckOnEnd = true;
     return;
   }
-
-  statusCheckerId = setInterval(pollStatus, 500);
+  if (typeof mp.register_script_message === "function") startBridge();
+  else fallbackToPolling();
 };
 
 const unregisterStatusChecker = () => {
+  stopBridge();
   clearInterval(statusCheckerId);
   statusCheckerId = undefined;
   if (pending !== undefined) mp.abort_async_command(pending);
@@ -206,6 +210,7 @@ const options = {
 };
 
 mp.options.read_options(options, "pwebm-helper");
+mp.register_script_message?.("pwebm-status", receiveStatus);
 
 if (options.showEncodingStatus) {
   // run the checker as soon as we open mpv

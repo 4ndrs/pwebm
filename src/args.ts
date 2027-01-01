@@ -1,3 +1,5 @@
+import { accessSync, constants } from "node:fs";
+import { join } from "node:path";
 import {
   LICENSE,
   VERSION,
@@ -57,6 +59,7 @@ Options:
   -h, --help                 Show this help message
   -v, --version              Show version information
   -kill                      Terminate the running ${CLI_NAME} instance, if there is any
+  --mpv-bridge               Print the bundled mpv bridge path when supported
   --queue                    List active and waiting requests with IDs
   --pause-queue              Finish the current request and hold waiting requests
   --resume-queue             Resume a paused queue
@@ -108,6 +111,19 @@ const logInvalidNumber = (arg: string, value: number) =>
   );
 
 const argv = Bun.argv.slice(2);
+
+if (argv.length === 1 && argv[0] === "--mpv-bridge") {
+  if (process.platform !== "win32") {
+    const bridge = join(import.meta.dir, "..", "pwebm-bridge.run");
+    try {
+      accessSync(bridge, constants.X_OK);
+      console.info(bridge);
+    } catch {
+      // A copy without executable permissions can still use -status.
+    }
+  }
+  process.exit();
+}
 
 const needsId = RequestAction.safeParse(argv[0]).success;
 if (needsId || QueueAction.safeParse(argv[0]).success) {

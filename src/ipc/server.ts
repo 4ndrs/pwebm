@@ -8,9 +8,16 @@ import { IPCSchema, ResponseSchema } from "../schema/ipc";
 
 import os from "os";
 
-import type { UnixSocketListener } from "bun";
+import type { Socket, UnixSocketListener } from "bun";
 
 let listener: UnixSocketListener<undefined> | undefined;
+
+const subscriptions = new Map<Socket, () => void>();
+
+function unsubscribe(socket: Socket) {
+  subscriptions.get(socket)?.();
+  subscriptions.delete(socket);
+}
 
 const startListener = () => {
   if (listener) {
@@ -23,7 +30,13 @@ const startListener = () => {
   listener = Bun.listen({
     unix: SOCKET_FILE,
     socket: {
+      close: unsubscribe,
       data: async (socket, rawData) => {
+        if (subscriptions.has(socket)) {
+          unsubscribe(socket);
+          socket.end();
+          return;
+        }
         const parsedData = IPCSchema.safeParse(JSON.parse(rawData.toString()));
 
         if (!parsedData.success) {
@@ -37,6 +50,15 @@ const startListener = () => {
         const { type, data } = parsedData.data;
 
         switch (type) {
+          case "subscribe": {
+            const stop = status.subscribe(() => {
+              // One JSON snapshot per line. A slow reader must never stall FFmpeg.
+              const line = JSON.stringify(status.getStatus()) + "\n";
+              if (socket.write(line) !== line.length) socket.end();
+            });
+            subscriptions.set(socket, stop);
+            break;
+          }
           case "queue":
             socket.end(JSON.stringify({
               type: "queue",
@@ -92,6 +114,10 @@ const stopListener = () => {
     return;
   }
 
+  for (const socket of subscriptions.keys()) {
+    unsubscribe(socket);
+    socket.end();
+  }
   listener.stop();
   listener = undefined;
 

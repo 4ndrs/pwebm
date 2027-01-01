@@ -434,6 +434,84 @@ var showFeedback = function (title, value) {
     };
     step();
 };
+// load-script gives the .run client its own anonymous mpv IPC connection.
+// Address messages by client ID so replies from an old monitor cannot win.
+var bridgeId;
+var discovery;
+var bridgeTimeout;
+var bridgeGeneration = 0;
+var recheckOnEnd = false;
+var stopBridge = function () {
+    bridgeGeneration++;
+    recheckOnEnd = false;
+    clearTimeout(bridgeTimeout);
+    if (discovery !== undefined)
+        mp.abort_async_command(discovery);
+    discovery = undefined;
+    if (bridgeId)
+        mp.commandv("script-message-to", "@" + bridgeId, "stop");
+    bridgeId = undefined;
+};
+var fallbackToPolling = function () {
+    stopBridge();
+    statusCheckerId = setInterval(pollStatus, 500);
+};
+var startBridge = function () {
+    var started = ++bridgeGeneration;
+    bridgeTimeout = setTimeout(fallbackToPolling, 5000);
+    discovery = mp.command_native_async({
+        name: "subprocess",
+        args: [options.executable, "--mpv-bridge"],
+        capture_stdout: true,
+        capture_stderr: true,
+        playback_only: false,
+    }, function (ok, result) {
+        if (started !== bridgeGeneration)
+            return;
+        discovery = undefined;
+        var process = result;
+        var path = ok && (process === null || process === void 0 ? void 0 : process.status) === 0 && process.stdout.trim();
+        if (!path || !/^\/[^\r\n]*\/pwebm-bridge\.run$/.test(path))
+            return fallbackToPolling();
+        var client = mp.command_native(["load-script", path]);
+        if (!(client === null || client === void 0 ? void 0 : client.client_id))
+            return fallbackToPolling();
+        bridgeId = String(client.client_id);
+        mp.commandv("script-message-to", "@" + bridgeId, "subscribe", mp.get_script_name(), bridgeId);
+    });
+};
+var receiveStatus = function (id, event, line) {
+    if (!bridgeId || bridgeId !== id)
+        return;
+    if (event === "ended") {
+        if (recheckOnEnd) {
+            stopBridge();
+            startBridge();
+            return;
+        }
+        var monitored = !!lastStatus;
+        unregisterStatusChecker();
+        if (monitored)
+            showFeedback("Encoding queue", "Ended");
+        return;
+    }
+    if (event === "fallback")
+        return fallbackToPolling();
+    if (event === "snapshot" && typeof line === "string") {
+        var next = parseStatus(line);
+        if (next.stage !== "IDLE" && lastStatus && lastStatus.stage !== "IDLE" &&
+            next.total > lastStatus.total)
+            recheckOnEnd = false;
+        lastStatus = next;
+        drawStatus(lastStatus);
+    }
+    else if (event !== "alive")
+        return;
+    // A quiet queue can be paused or analyzing a first pass for a long time.
+    clearTimeout(bridgeTimeout);
+    bridgeTimeout = setTimeout(fallbackToPolling, 30000);
+};
+var _a;
 var cropboxIsSet = function (box) {
     return typeof box.h === "number" && typeof box.w === "number";
 };
@@ -521,12 +599,20 @@ mp.observe_property("display-hidpi-scale", "number", function (_, scale) {
 var generation = 0;
 var registerStatusChecker = function () {
     generation++;
-    if (statusCheckerId !== undefined) {
+    if (statusCheckerId !== undefined)
+        return;
+    if (discovery !== undefined || bridgeId) {
+        // The detached request may start a fresh queue as this one shuts down.
+        recheckOnEnd = true;
         return;
     }
-    statusCheckerId = setInterval(pollStatus, 500);
+    if (typeof mp.register_script_message === "function")
+        startBridge();
+    else
+        fallbackToPolling();
 };
 var unregisterStatusChecker = function () {
+    stopBridge();
     clearInterval(statusCheckerId);
     statusCheckerId = undefined;
     if (pending !== undefined)
@@ -600,6 +686,7 @@ var options = {
     statusDetailsKeybinding: "ctrl+shift+s",
 };
 mp.options.read_options(options, "pwebm-helper");
+(_a = mp.register_script_message) === null || _a === void 0 ? void 0 : _a.call(mp, "pwebm-status", receiveStatus);
 if (options.showEncodingStatus) {
     // run the checker as soon as we open mpv
     // we want to show anything that is encoding when switching mpv windows

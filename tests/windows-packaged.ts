@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, constants, mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadHelper } from "./mpv";
@@ -46,6 +46,13 @@ try {
 
   assert.deepEqual(readFileSync(helperScript), readFileSync(join(import.meta.dir, "..", "pwebm-helper.js")));
 
+  const bridge = run([...bun, "--mpv-bridge"]).stdout.trim();
+  if (windows) assert.equal(bridge, "");
+  else {
+    assert.equal(bridge, join(realpathSync(root), "node_modules", "pwebm", "pwebm-bridge.run"));
+    accessSync(bridge, constants.X_OK);
+  }
+
   if (windows) {
     // -i without a value never contacts a queue, even in older packages.
     // Refuse to send requests if the installed CLI ignores the test ID.
@@ -64,6 +71,7 @@ try {
     "ffmpeg", "-v", "error", "-f", "lavfi", "-i",
     "testsrc2=size=160x90:rate=12", "-t", "1", "-c:v", "ffv1", "input clip.mkv",
   ]);
+  if (!windows && process.env.PWEBM_TEST_MPV === "1") checkPlayer(false);
   await checkListener("first output.webm");
   await checkListener("restarted output.webm");
 } finally {
@@ -90,6 +98,27 @@ function expectNoInstance(statusEnv: typeof env) {
   assert.equal(result.stdout.toString(), "");
   assert.match(result.stderr.toString(), /^No current main instance running\r?\n$/);
   return { stdout: result.stdout.toString(), status: result.exitCode, stderr: result.stderr.toString() };
+}
+
+// Exercise a copied helper against the installed package in a path with spaces.
+// No user scripts, GUI, live queue or existing IPC server are involved.
+function checkPlayer(active: boolean) {
+  const script = join(root, "pwebm-helper.js");
+  const wrapper = join(root, "probe");
+  writeFileSync(wrapper, '#!/bin/sh\necho "$1" >> calls\nexec "' + cli + '" "$@"\n', { mode: 0o700 });
+  writeFileSync(join(root, "calls"), "");
+  writeFileSync(script, readFileSync(helperScript, "utf8") + `
+mp.register_script_message("pwebm-status", function (id, event, line) {
+  receiveStatus(id, event, line);
+  if (event === "snapshot" && overlay.data.indexOf("Pass 1 of 2") >= 0) mp.commandv("quit", 0);
+  if (event === "ended") mp.commandv("quit", 3);
+});
+setTimeout(function () { mp.commandv("quit", 2); }, 8000);
+`);
+  run(["mpv", "--no-config", "--load-scripts=no", "--idle=yes", "--vo=null", "--ao=null",
+    "--script=" + script, "--script-opts=pwebm-helper-showEncodingStatus=yes,pwebm-helper-executable=" + wrapper],
+    active ? 0 : 3);
+  assert.equal(readFileSync(join(root, "calls"), "utf8"), "--mpv-bridge\n");
 }
 
 async function checkListener(output: string) {
@@ -119,6 +148,7 @@ async function checkListener(output: string) {
         throw new Error("No FFmpeg request: " + await errors);
       }),
     ]);
+    if (!windows && process.env.PWEBM_TEST_MPV === "1") checkPlayer(true);
     const active = run([...bun, "-status"]);
     assert.deepEqual(JSON.parse(active.stdout), {
       stage: "FIRST-PASS", current: 1, total: 1, tries: 1,

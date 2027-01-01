@@ -450,3 +450,50 @@ test("a short window still fits the capsule on the free side of the panel", () =
     expect(helper.area![2] - helper.area![0]).toBe(270);
   }
 });
+
+test("the helper discovers the installed bridge, subscribes once and ignores messages after hiding", () => {
+  const helper = loadHelper(script, { executable: "/my tools/pwebm", showEncodingStatus: true }, undefined, undefined, true);
+  expect(helper.calls[0].args).toEqual(["/my tools/pwebm", "--mpv-bridge"]);
+  helper.respond("/my tools/pwebm-bridge.run\n");
+  expect(helper.ipc).toEqual([
+    ["load-script", "/my tools/pwebm-bridge.run"],
+    ["script-message-to", "@1", "subscribe", "pwebm_helper", "1"],
+  ]);
+  const line = '{"stage":"SINGLE-PASS","current":1,"total":1,"percentage":36}';
+  helper.message("pwebm-status", "1", "snapshot", line);
+  expect(helper.overlays.at(-1)).toContain("36%");
+  helper.poll();
+  helper.press("ctrl+shift+o");
+  expect(helper.calls).toHaveLength(2);
+  helper.press("ctrl+s");
+  expect(helper.ipc.at(-1)).toEqual(["script-message-to", "@1", "stop"]);
+  helper.message("pwebm-status", "1", "snapshot", line);
+  expect(helper.overlays.at(-1)).toBe("");
+});
+
+test("older CLIs and bridges that fail to start fall back to asynchronous status", () => {
+  for (const path of ["", "/tmp/pwebm-bridge.run"]) {
+    const helper = loadHelper(script, { showEncodingStatus: true }, undefined, undefined, true);
+    helper.respond(path, path ? 0 : 1);
+    helper.advance(6);
+    helper.tick('{"stage":"FIRST-PASS","tries":1,"current":1,"total":1}');
+    expect(helper.calls[1].args).toEqual(["pwebm", "-status"]);
+    expect(helper.overlays.at(-1)).toContain("Pass 1 of 2");
+  }
+});
+
+test("an old queue ending just after a shortcut cannot hide the next encode", () => {
+  const helper = loadHelper(script, { showEncodingStatus: true }, undefined, undefined, true);
+  helper.respond("/tmp/pwebm-bridge.run");
+  helper.message("pwebm-status", "1", "snapshot", '{"stage":"FIRST-PASS","tries":1,"current":1,"total":1}');
+  helper.press("ctrl+o");
+  helper.message("pwebm-status", "1", "ended");
+  expect(helper.calls.at(-1)?.args).toEqual(["pwebm", "--mpv-bridge"]);
+  helper.respond("/tmp/pwebm-bridge.run");
+  helper.message("pwebm-status", "4", "snapshot", '{"stage":"SINGLE-PASS","current":1,"total":1,"percentage":6}');
+  helper.message("pwebm-status", "1", "ended");
+  expect(helper.overlays.at(-1)).toContain("6%");
+  helper.message("pwebm-status", "4", "ended");
+  expect(helper.overlays.at(-1)).toBe("");
+  expect(helper.feedback.at(-1)).toContain("Ended");
+});

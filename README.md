@@ -50,6 +50,7 @@ If you omit the output file, pwebm generates a name from the Unix timestamp in m
 | `-h`, `--help` | Show help and exit. |
 | `-v`, `--version` | Show the version and exit. |
 | `-kill` | Stop the active encode and discard pending requests. |
+| `--mpv-bridge` | Print the bundled bridge path for the [mpv helper](mpv/README.md#installation), or nothing when unavailable. |
 | `-status` | Print the [queue status](#queue-status) as JSON and exit. |
 | `--queue` | [List active and waiting requests](#manage-the-queue) and their IDs. |
 | `--cancel ID` | Stop one active request or remove one waiting request. |
