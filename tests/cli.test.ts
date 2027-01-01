@@ -1,3 +1,5 @@
+import { createConnection } from "node:net";
+import { createInterface } from "node:readline";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import {
@@ -281,6 +283,31 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
     );
   }
 
+  test("one subscription follows live queue changes and closes with the main instance", async () => {
+    const main = holdQueue();
+    await withQueue(main, async () => {
+      const socket = createConnection(join(home, "pwebm.sock"));
+      const lines = createInterface({ input: socket })[Symbol.asyncIterator]();
+      const next = async () => JSON.parse((await lines.next()).value);
+      try {
+        socket.write(JSON.stringify({ type: "subscribe" }));
+        const first = { stage: "FIRST-PASS", current: 1, total: 1, tries: 1 };
+        expect(await next()).toEqual(first);
+        expect(pwebm("-i", "later.mkv", "later.webm").status).toBe(0);
+        expect(await next()).toEqual({ ...first, total: 2 });
+        expect(pwebm("--cancel", "2").status).toBe(0);
+        expect(await next()).toEqual(first);
+        expect(JSON.parse(pwebm("-status").stdout)).toEqual(first);
+        expect(pwebm("--cancel", "1").status).toBe(0);
+        expect(await next()).toEqual({ stage: "IDLE" });
+        expect((await lines.next()).done).toBe(true);
+        expect(await main.exited).toBe(0);
+      } finally {
+        socket.destroy();
+      }
+    });
+  }, 20_000);
+
   test("queue lists stable IDs and safe names for active and waiting requests", async () => {
     const main = holdQueue();
     await withQueue(main, async () => {
@@ -471,6 +498,12 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
     writeFileSync(join(home, "ffmpeg"), `#!/bin/sh
 set -eu
 case " $* " in
+  *" -pass 1 "*)
+    while [ ! -f subscribed ]; do
+      [ -d "$HOME" ] && kill -0 "$PPID" || exit 1
+      sleep 0.02
+    done
+    ;;
   *" -pass 2 "*)
     if [ -f attempted ] && [ ! -f release ]; then
       printf 'total_size=1024\\nout_time_us=500000\\nprogress=continue\\n'
@@ -495,7 +528,19 @@ exec "$REAL_FFMPEG" "$@"
     const errors = new Response(main.stderr).text();
     const display = () => readFileSync(terminal, "utf8");
     await withQueue(main, async () => {
+      const socket = createConnection(join(home, "pwebm.sock"));
+      const lines = createInterface({ input: socket })[Symbol.asyncIterator]();
       try {
+        socket.write(JSON.stringify({ type: "subscribe" }));
+        const stages = new Set<string>();
+        for (;;) {
+          const snapshot = JSON.parse((await lines.next()).value);
+          if (snapshot.stage === "IDLE") continue;
+          stages.add(snapshot.stage + " " + snapshot.tries);
+          if (stages.size === 1) writeFileSync(join(home, "subscribed"), "");
+          if (snapshot.tries === 2 && snapshot.percentage === 50) break;
+        }
+        expect([...stages]).toEqual(["FIRST-PASS 1", "SECOND-PASS 1", "FIRST-PASS 2", "SECOND-PASS 2"]);
         const deadline = Date.now() + 5_000;
         while (!display().endsWith("Encoding 1 of 1: 50% (try 2)\n")) {
           if (main.exitCode !== null || Date.now() >= deadline) {
@@ -510,6 +555,8 @@ exec "$REAL_FFMPEG" "$@"
           stage: "SECOND-PASS", tries: 2, percentage: 50, current: 1, total: 2,
         });
       } finally {
+        socket.destroy();
+        writeFileSync(join(home, "subscribed"), "");
         writeFileSync(join(home, "release"), "");
       }
       expect(await main.exited).toBe(1);

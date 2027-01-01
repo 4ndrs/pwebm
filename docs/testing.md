@@ -31,6 +31,13 @@ completion, including temporary feedback, timing and late replies.
 The packaged CLI check loads the installed helper, submits its
 arguments to a private queue and feeds both active and stopped queue responses back to it.
 
+On macOS or Linux with JavaScript-enabled mpv, run
+`PWEBM_TEST_MPV=1 bun tests/windows-packaged.ts` to test bridge discovery from
+a copied helper. This starts headless players with isolated settings, checks
+the no-queue case and verifies live progress without launching `-status`.
+The CLI tests also cover persistent subscriptions through queue changes,
+cancellation and a WebM retry.
+
 For a real player check, use a temporary home, working directory and TMPDIR
 on Linux or macOS. Put only PureMPV and the candidate `pwebm-helper.js` in
 a private mpv configuration. Point the helper at the candidate CLI and create

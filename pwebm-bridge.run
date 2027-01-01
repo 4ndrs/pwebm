@@ -1,0 +1,2 @@
+#!/bin/sh
+exec bun "${0%/*}/src/mpv-bridge.ts" "$@"

@@ -7,6 +7,8 @@ const KillRequest = z.object({
   data: z.undefined().optional(),
 });
 
+const SubscribeRequest = z.object({ type: z.literal("subscribe"), data: z.undefined().optional() });
+
 const StatusRequest = z.object({
   type: z.literal("status"),
   data: z.undefined().optional(),
@@ -51,7 +53,7 @@ const QueueResponse = z.object({
   message: z.string(),
 });
 
-export const IPCSchema = z.union([QueueRequest, KillRequest, StatusRequest, EnqueueRequest]);
+export const IPCSchema = z.union([SubscribeRequest, QueueRequest, KillRequest, StatusRequest, EnqueueRequest]);
 export const ResponseSchema = z.union([QueueResponse, SimpleResponse, StatusResponse]);
 
 export type IPCSchema = z.infer<typeof IPCSchema>;
