@@ -6,6 +6,12 @@
   from other invocations, including status and cancellation.
 - **Queue** — The ordered set of encoding requests processed one at a time
   by the main instance.
+- **Queue recovery** — Inspecting, restarting or discarding unfinished
+  encoding requests after an unexpected exit.
+- **Interrupted request** — A request that was active when the queue stopped
+  unexpectedly. Recovery restarts it from the beginning.
+- **Blocked request** — An unfinished request that cannot safely restart.
+  Recovery shows the reason and skips the request during restore.
 - **History entry** — The saved outcome of one completed, failed or cancelled
   request, including all its attempts. Its ID stays valid across queue sessions
   until the entry is cleared or expires.

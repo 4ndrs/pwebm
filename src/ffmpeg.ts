@@ -1,6 +1,6 @@
-import { videoEncoder, isWebm } from "./request";
+import { outputFile, videoEncoder, isWebm } from "./request";
 import { EncodingError } from "./encoding-error";
-import { createPassLogs, stageOutput } from "./webm-output";
+import { createPassLogs, stageOutput, syncDirectOutput } from "./webm-output";
 import { interactive } from "./terminal";
 import { queue } from "./queue";
 import { status } from "./status";
@@ -32,9 +32,13 @@ function formatSize(bytes: number) {
   return `${Number(bytes.toFixed(bytes < 10 ? 2 : 1))} ${units[unit]}`;
 }
 
-const encode = async (args: ArgsSchema): Promise<"cancelled" | "completed"> => {
+type Recovery = "normal" | "saved" | "restored";
+
+type Output = { file?: string; existingOutput?: string };
+
+const encode = async (args: ArgsSchema, recovery: Recovery, output: Output): Promise<"cancelled" | "completed"> => {
   try {
-    await encodeRequest(args);
+    await encodeRequest(args, recovery, output);
     return forceKilled ? "cancelled" : "completed";
   } finally {
     status.reset();
@@ -43,7 +47,20 @@ const encode = async (args: ArgsSchema): Promise<"cancelled" | "completed"> => {
   }
 };
 
-const encodeRequest = async (args: ArgsSchema) => {
+const encodeRequest = async (args: ArgsSchema, recovery: Recovery, target: Output) => {
+  const outFile = target.file ?? outputFile(args);
+  const restored = recovery === "restored";
+  function publish(output: ReturnType<typeof stageOutput>) {
+    if (output) {
+      queue.publishing();
+      output.publish(recovery !== "normal");
+    } else if (recovery !== "normal") {
+      // Direct writes were marked before launching FFmpeg.
+      syncDirectOutput(outFile, args.cwd);
+    }
+    queue.done();
+  }
+
   const { duration, metadata } = await deduceDuration(args);
   if (forceKilled) return;
 
@@ -83,13 +100,6 @@ const encodeRequest = async (args: ArgsSchema) => {
 
   const isWebmEncoder = isWebm(encoder);
 
-  const outFile =
-    args.output?.file ||
-    path.join(
-      args.videoPath,
-      generateRandomFilename() + (isWebmEncoder ? ".webm" : ".mkv"),
-    );
-
   queue.start(outFile, encoder, args);
   const userMapping = !!args.extraParams?.includes("-map");
 
@@ -107,7 +117,10 @@ const encodeRequest = async (args: ArgsSchema) => {
     // -progress. Measure the first output video's timestamps instead.
     const videoClock = ffmpeg.hasMuxStats && args.output?.startTime && duration !== undefined &&
       !extraParams.some(arg => arg === "-progress" || arg.startsWith("-stats_mux_pre"));
-    using output = args.retry ? stageOutput(outFile, args, duration, path.extname(outFile)) : undefined;
+    using output = args.retry || recovery !== "normal"
+      ? stageOutput(outFile, args, duration, restored, { extension: path.extname(outFile), existing: target.existingOutput })
+      : undefined;
+    if (!output) queue.publishing();
     const cmd = [
       "ffmpeg",
       "-hide_banner",
@@ -140,8 +153,7 @@ const encodeRequest = async (args: ArgsSchema) => {
       return;
     }
 
-    output?.publish();
-    queue.done();
+    publish(output);
     status.updateSinglePass(100);
 
     return;
@@ -216,7 +228,7 @@ const encodeRequest = async (args: ArgsSchema) => {
     "-1",
   ];
 
-  using output = stageOutput(outFile, args, duration);
+  using output = stageOutput(outFile, args, duration, restored);
   if (!output && args.sizeLimit > 0) {
     throw new EncodingError(
       "Cannot verify the complete WebM size on direct output. " +
@@ -225,6 +237,7 @@ const encodeRequest = async (args: ArgsSchema) => {
     );
   }
 
+  if (!output) queue.publishing();
   using passLogs = createPassLogs();
 
   const firstPassCmd = [
@@ -365,8 +378,7 @@ const encodeRequest = async (args: ArgsSchema) => {
     triesCount++;
   }
 
-  output?.publish();
-  queue.done();
+  publish(output);
   status.updateSecondPass(100, triesCount);
 };
 
@@ -471,12 +483,6 @@ const kill = async () => {
 
   logger.info(position + ": Killed", { logToConsole: true });
 };
-
-const generateRandomFilename = () =>
-  Date.now() +
-  Math.floor(Math.random() * 1000)
-    .toString()
-    .padStart(3, "0");
 
 const getSeconds = (timestamp: string) => {
   // FFmpeg accepts a decimal value or a clock time, followed by an optional unit.

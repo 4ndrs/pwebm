@@ -68,12 +68,12 @@ const startListener = () => {
           case "kill":
             logger.info("Received kill signal, aborting the queue");
 
-            await queue.abortProcessing();
+            const stopped = await queue.abortProcessing();
 
             socket.end(
               JSON.stringify({
                 type: "kill",
-                success: true,
+                success: stopped,
               } satisfies ResponseSchema),
             );
 
@@ -84,12 +84,12 @@ const startListener = () => {
               "Received new encoding parameters, adding to the queue",
             );
 
-            queue.push(data);
+            const accepted = queue.enqueue(data);
 
             socket.end(
               JSON.stringify({
                 type,
-                success: true,
+                success: accepted,
               } satisfies ResponseSchema),
             );
             break;

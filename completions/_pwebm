@@ -45,6 +45,9 @@ _arguments \
     '(-)--resume-queue[Resume processing waiting requests]' \
     '(-)--cancel[Cancel one request by ID and keep the rest]: : _message -r "Request ID from pwebm --queue"' \
     '(-)--prioritize[Move a waiting request to the front by ID]: : _message -r "Request ID from pwebm --queue"' \
+    '(-)--recovery[List unfinished requests after a crash]' \
+    '(-)--restore-queue[Restart safe unfinished requests]' \
+    '(-)--discard-recovery[Forget unfinished requests, keeping media files]' \
     '(-)--history[List recent results with history IDs]' \
     '(-)--show[Inspect a saved result by history ID]: : _message -r "History ID from pwebm --history"' \
     '(-)--clear-history[Delete saved results and retry settings, keeping media files]' \
@@ -54,9 +57,9 @@ _arguments \
     '*-crf[Set the numeric constant rate factor]: : _message -r "CRF number, lower for higher quality"' \
     '*-deadline[Choose libvpx compression effort (good or best)]:deadline:(good best)' \
     '*-cpu-used[Set libvpx speed from 0 to 5, higher is faster]:speed:(0 1 2 3 4 5)' \
-    '--no-log-file[Skip the diagnostic log and history]' \
-    '--no-history[Skip history for this request]' \
-    '--no-retry[Keep a summary without saving retry settings]' \
+    '--no-log-file[Skip the diagnostic log, history and recovery]' \
+    '--no-history[Skip history and recovery for this request]' \
+    '--no-retry[Keep a summary without saving retry or recovery settings]' \
     '--progress-details[Show codec and settings above encoding progress]'
 local result=$?
 

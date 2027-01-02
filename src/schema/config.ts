@@ -4,6 +4,7 @@ import { DEFAULT_VIDEO_PATH, expandHome } from "../paths";
 export const ConfigSchema = z.object({
   subs: z.boolean().default(false),
   progressDetails: z.boolean().default(false),
+  saveQueue: z.boolean().default(true),
   saveRetry: z.boolean().default(true),
   historyLimit: z.number().int().min(0).max(10000).default(100),
   noLogFile: z.boolean().default(false),

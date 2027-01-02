@@ -8,16 +8,10 @@ export const assertNever: AssertNever = (value) => {
   throw new Error(`Unexpected value: ${value}`);
 };
 
-// explicit type needed for the control flow but it doesn't work with promises
-// https://github.com/microsoft/TypeScript/issues/34955
-type CleanExit = (code?: number) => Promise<never>;
-
-export const cleanExit: CleanExit = async (code = 0) => {
+export const cleanExit = async (code: number, unexpected = false) => {
   logger.info("Exiting cleanly...");
 
-  await queue.abortProcessing();
-
+  if (!await queue.abortProcessing(unexpected)) return;
   ipcServer.stop();
-
   process.exit(code);
 };
