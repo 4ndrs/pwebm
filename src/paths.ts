@@ -38,6 +38,15 @@ export const expandHome = <T extends string | undefined>(value: T) => {
   return value;
 };
 
+// Let the filesystem follow symlinks before interpreting any ".." segments.
+export function fromCwd(file: string, cwd: string) {
+  return path.isAbsolute(file) ? file : cwd + path.sep + file;
+}
+
+export function hasProtocol(file: string) {
+  return !path.isAbsolute(file) && /^[a-z][a-z0-9+.-]*:/i.test(file);
+}
+
 export const TEMP_PATH = tempPath;
 export const CONFIG_PATH = configPath;
 export const DEFAULT_VIDEO_PATH = videoPath;

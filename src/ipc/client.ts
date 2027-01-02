@@ -4,7 +4,7 @@ import type { StatusSchema } from "../schema/status";
 
 function sendMessage(message: Extract<IPCSchema, { type: "queue" }>): Promise<string>;
 function sendMessage(message: Extract<IPCSchema, { type: "status" }>): Promise<StatusSchema>;
-function sendMessage(message: Extract<IPCSchema, { type: "enqueue" | "kill" }>): Promise<void>;
+function sendMessage(message: Extract<IPCSchema, { type: "enqueue" | "retry" | "kill" }>): Promise<void>;
 async function sendMessage(message: IPCSchema): Promise<string | StatusSchema | void> {
   const chunks: Buffer[] = [];
   const closed = Promise.withResolvers<void>();

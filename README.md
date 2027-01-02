@@ -68,7 +68,9 @@ If you omit the output file, pwebm generates a name from the Unix timestamp in m
 | `-status` | Print the [queue status](#queue-status) as JSON and exit. |
 | `--history` | List [encoding history](#encoding-history), newest first. |
 | `--show ID` | Inspect a saved result by history ID. |
-| `--clear-history` | Clear saved results. Media files are unaffected. |
+| `--retry ID` | [Queue a saved request again](#retry-an-encode), optionally changing settings or the output name. |
+| `--no-retry` | Keep the result without saving retry settings. |
+| `--clear-history` | Clear results and retry settings. Media files are unaffected. |
 | `--no-history` | Skip history for this request. |
 | `--queue` | [List active and waiting requests](#manage-the-queue) and their IDs. |
 | `--cancel ID` | Stop one active request or remove one waiting request. |
@@ -270,12 +272,56 @@ Set `historyLimit` in the [configuration file](#configuration-file) before
 starting the queue. Values from 1 to 10000 trim history on the next recorded
 result. Zero stops recording and keeps existing entries.
 
-History shows completion times in your current local time zone. It includes local output filenames. URLs and names containing `?` or `#` appear as `stream`. It omits
+History shows completion times in your current local time zone. The summary includes local output filenames. URLs and names containing `?` or `#` appear as `stream`. It omits
 directories, input names, raw arguments and FFmpeg diagnostics. Use
 `--no-history` for one request. The separate [diagnostic log](#logging)
 can still contain those details. `--no-log-file` skips history for the
 submitting request and, when used to start the main instance, for its entire
 queue. If saving fails, pwebm warns and continues encoding.
+
+## Retry an encode
+
+If a clip missed its size target, run `pwebm --show 41` with its history ID.
+When retry settings are available, you can submit the same clip with a larger
+budget. For example, these are three ways to retry entry 41.
+
+```sh
+pwebm --retry 41
+pwebm --retry 41 --size-limit 6
+pwebm --retry 41 -crf 30 another.webm
+```
+
+Each command adds a new request to the end of the queue. Its history entry
+links back to the earlier result. Automatic size adjustments still count as
+attempts within one request. You can override `--size-limit` (`-sl`), `-crf`,
+`-cpu-used` and `-deadline`. The original paths work from another directory.
+A new output filename is relative to where you run the retry.
+
+**Retries never replace an existing file.** Supply another name if the original
+output exists. Retries stage the output beside its destination and require a
+filesystem that supports hard links. Choose a single-file output with a
+`.webm`, `.mkv`, `.mp4`, `.mov` or `.avi` extension. Use a drive-qualified
+local path or a relative path on Windows. pwebm checks the source files and external
+subtitles when you submit and when encoding starts. A missing file or a change
+to its identity, size or timestamps can prevent a retry.
+
+**Privacy.** By default, eligible requests from the CLI and mpv save absolute
+local paths, file metadata and validated encoding settings in a separate table
+in the same local history database. This includes seek ranges, numeric crop,
+subtitles, encoder settings and supported stream maps and audio options.
+pwebm never runs a command copied from a log. The database is unencrypted.
+On Unix, saving and reading retry settings requires a regular history file
+owned by the current user with no group or other permissions.
+Use `--no-retry` for a single request or `saveRetry = false` in the config
+before starting the queue to keep only summaries. Disabling history also skips
+retry storage. Existing settings expire with their history entries or when
+you run `--clear-history`. Diagnostic logs are separate.
+
+Older entries, missing sources, streams, protocol URLs, paths containing `?`
+or `#`, arbitrary filters and unsupported `--extra-params` can leave only a
+summary. In that case, submit a new encode manually. For example, a numeric
+`-map 0:a:0` and `-c:a libopus -b:a 128k` are supported. Free-form metadata
+and filter graphs are excluded.
 
 ## Logging
 
@@ -303,6 +349,7 @@ Set defaults in `~/.config/pwebm/config.toml`. Command-line options override the
 | `sizeLimit` | `--size-limit` |
 | `videoPath` | `--video-path` |
 | `progressDetails` | `--progress-details` |
+| `saveRetry` | `--no-retry` disables saving for this request. Default `true`. |
 | `historyLimit` | Configuration only. Default 100. |
 | `noLogFile` | `--no-log-file` |
 

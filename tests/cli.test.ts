@@ -1,8 +1,9 @@
-import { createConnection } from "node:net";
+import { createConnection, createServer } from "node:net";
 import { createInterface } from "node:readline";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import {
+  chmodSync,
   existsSync,
   linkSync,
   mkdirSync,
@@ -442,6 +443,193 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
       expect(pwebm("--history").stdout.trim()).toBe("No encoding history.");
     });
   }, 20_000);
+
+  test("retry restores a failed clip from another directory and links the new result", () => {
+    createInput();
+    const first = pwebm("-ss", "0", "-i", "input.mkv", "-to", "0.5",
+      "-vf", "crop=80:48:0:0", "-sl", "1e-8", "clip.webm", "-ep", "-map", "0:v:0");
+    expect(first.status).toBe(1);
+    expect(first.stderr).toContain("Could not meet");
+    configure("encoder = 'ffv1'");
+    const cwd = join(home, "elsewhere");
+    mkdirSync(cwd);
+    const retry = spawnSync(process.execPath, [cli, "--retry", "1", "--size-limit", "1"], {
+      ...sandbox(), cwd, encoding: "utf8", timeout: 15_000,
+    });
+    expect(retry.status, retry.stderr).toBe(0);
+    const video = run("ffprobe", "-v", "error", "-count_frames", "-show_entries",
+      "stream=codec_name,width,height,nb_read_frames", "-of", "json", "clip.webm");
+    expect(JSON.parse(video.stdout).streams).toEqual([
+      { codec_name: "vp9", width: 80, height: 48, nb_read_frames: "6" },
+    ]);
+    expect(pwebm("--show", "1").stdout).toContain("failed  clip.webm");
+    expect(pwebm("--show", "2").stdout).toContain("Retry of  #1");
+    expect(pwebm("--history").stdout.trim().split("\n")).toHaveLength(2);
+  }, 20_000);
+
+  test("retry refuses missing or changed inputs and external subtitles", () => {
+    createInput();
+    writeFileSync(join(home, "captions.srt"), "original");
+    expect(pwebm("-i", "input.mkv", "-c:v", "ffv1", "--subs-file", "captions.srt", "original.mkv").status).toBe(0);
+    writeFileSync(join(home, "captions.srt"), "changed subtitles");
+    expect(pwebm("--retry", "1", "second.mkv").stderr).toContain("changed");
+    rmSync(join(home, "input.mkv"));
+    expect(pwebm("--retry", "1", "second.mkv").stderr).toContain("missing");
+    expect(existsSync(join(home, "second.mkv"))).toBe(false);
+    expect(pwebm("--history").stdout.trim().split("\n")).toHaveLength(1);
+  });
+
+  test("a queued retry rechecks the destination and preserves queue order", async () => {
+    createInput();
+    expect(pwebm("-i", "input.mkv", "-c:v", "ffv1", "original.mkv").status).toBe(0);
+    expect(pwebm("--retry", "1").stderr).toContain("already exists");
+    const main = holdQueue();
+    await withQueue(main, async () => {
+      expect(pwebm("-i", "input.mkv", "first.webm").status).toBe(0);
+      expect(pwebm("--retry", "1", "taken.mkv").status).toBe(0);
+      expect(pwebm("--retry", "1", "last.mkv").status).toBe(0);
+      expect(pwebm("--queue").stdout).toContain("#4  waiting   last.mkv");
+      writeFileSync(join(home, "taken.mkv"), "do not overwrite");
+      expect(pwebm("--cancel", "1").status).toBe(0);
+      expect(await main.exited).toBe(1);
+      expect(readFileSync(join(home, "taken.mkv"), "utf8")).toBe("do not overwrite");
+      expectVideo("last.mkv", "ffv1");
+      expect(pwebm("--show", "4").stdout).toContain("already exists");
+      expect(pwebm("--show", "5").stdout).toContain("Retry of  #1");
+    });
+  }, 20_000);
+
+  function createFailedClip() {
+    createInput();
+    expect(pwebm("-i", "input.mkv", "-sl", "1e-8", "clip.webm").status).toBe(1);
+  }
+
+  test("retry detects a source replaced while waiting in the queue", async () => {
+    createFailedClip();
+    const main = holdQueue();
+    await withQueue(main, async () => {
+      expect(pwebm("--retry", "1", "-sl", "1").status).toBe(0);
+      rmSync(join(home, "input.mkv"));
+      createInput();
+      expect(pwebm("--cancel", "1").status).toBe(0);
+      expect(await main.exited).toBe(1);
+      expect(pwebm("--show", "3").stdout).toContain("changed");
+      expect(existsSync(join(home, "clip.webm"))).toBe(false);
+    });
+  }, 20_000);
+
+  test("retry protects private settings and follows history retention", () => {
+    createInput();
+    expect(pwebm("--no-retry", "-i", "input.mkv", "private.webm").status).toBe(0);
+    expect(pwebm("--retry", "1", "other.webm").stderr).toContain("no retry settings");
+    configure("saveRetry = false");
+    expect(pwebm("-i", "input.mkv", "disabled.webm").status).toBe(0);
+    expect(pwebm("--retry", "2", "other.webm").status).toBe(1);
+    configure("historyLimit = 1");
+    expect(pwebm("-i", "input.mkv", "clip.webm", "-ep", "-metadata", "title=private").status).toBe(0);
+    expect(pwebm("--show", "3").stdout).toContain("unavailable");
+    expect(pwebm("--retry", "3", "other.webm").status).toBe(1);
+    expect(pwebm("-i", "input.mkv", "ok.webm").status).toBe(0);
+    expect(pwebm("--retry", "4", "second.webm").status).toBe(0);
+    expect(pwebm("--retry", "4", "other.webm").status).toBe(1);
+    expect(pwebm("--clear-history").status).toBe(0);
+    expect(pwebm("--retry", "5", "other.webm").status).toBe(1);
+    expect(existsSync(join(home, "other.webm"))).toBe(false);
+  }, 20_000);
+
+  test("retry keeps selected audio and a new filename without replacing earlier output", () => {
+    createAudioInput();
+    const first = pwebm("-i", "audio.mkv", "first.webm", "--extra-params",
+      "-map", "0:v:0", "-map", "0:a:0", "-c:a", "libopus", "-b:a", "64k");
+    expect(first.status, first.stderr).toBe(0);
+    const original = readFileSync(join(home, "first.webm"));
+    expect(pwebm("--retry", "1").stderr).toContain("already exists");
+    const retry = pwebm("--retry", "1", "-crf", "32", "second.webm");
+    expect(retry.status, retry.stderr).toBe(0);
+    expect(probeStreams("second.webm").map((s: {codec_name: string}) => s.codec_name)).toEqual(["vp9", "opus"]);
+    expect(readFileSync(join(home, "first.webm"))).toEqual(original);
+    expect(pwebm("--show", "2").stdout).toContain("Retry of  #1");
+  }, 20_000);
+
+  test("retry fails safely when a running queue cannot accept retries", async () => {
+    createFailedClip();
+    // Previous versions close the connection on an unknown request type.
+    let type = "";
+    const server = createServer(socket => socket.once("data", data => {
+      type = JSON.parse(data.toString()).type;
+      socket.end();
+    }));
+    try {
+      await new Promise<void>(resolve => server.listen(join(home, "pwebm.sock"), resolve));
+      const child = Bun.spawn([process.execPath, cli, "--retry", "1", "-sl", "2"], {
+        ...sandbox(), stderr: "pipe", timeout: 5000,
+      });
+      expect(await child.exited).toBe(1);
+      expect(type).toBe("retry");
+      expect(await child.stderr.text()).toContain("running");
+      expect(existsSync(join(home, "clip.webm"))).toBe(false);
+    } finally {
+      server.close();
+    }
+  }, 10_000);
+
+  test("retry accepts only explicit overrides and never replays streams or unknown IDs", () => {
+    createFailedClip();
+    for (const args of [[], ["0"], ["1e0"], ["99"], ["1", "-i", "other.mkv"],
+      ["1", "-ep", "-y"], ["1", "-kill"], ["1", "pipe:1"], ["1", "a.webm", "b.webm"]]) {
+      expect(pwebm("--retry", ...args).status).toBe(1);
+    }
+    expect(pwebm("-i", "input.mkv", "pipe:1").status).toBe(1);
+    expect(pwebm("--retry", "2", "out.webm").stderr).toContain("no retry settings");
+    expect(pwebm("--history").stdout.trim().split("\n")).toHaveLength(2);
+  });
+
+  test("retry opt-out on the first request leaves later queue submissions eligible", async () => {
+    createInput();
+    const main = holdQueue("--no-retry");
+    await withQueue(main, async () => {
+      expect(pwebm("-i", "input.mkv", "-sl", "1e-8", "clip.webm").status).toBe(0);
+      expect(pwebm("--cancel", "1").status).toBe(0);
+      expect(await main.exited).toBe(1);
+      expect(pwebm("--show", "2").stdout).toContain("pwebm --retry 2");
+    });
+  }, 20_000);
+
+  test("retry refuses multi-file destinations before starting FFmpeg", () => {
+    createInput();
+    expect(pwebm("-i", "input.mkv", "-c:v", "ffv1", "original.mkv").status).toBe(0);
+    const attempt = pwebm("--retry", "1", "segments.m3u8");
+    expect(attempt.status).toBe(1);
+    expect(attempt.stderr).toContain("single-file");
+    expect(existsSync(join(home, "segments.m3u8"))).toBe(false);
+  });
+
+  test("retry remembers the source used when a waiting original starts", async () => {
+    createInput();
+    const main = holdQueue();
+    await withQueue(main, async () => {
+      expect(pwebm("-i", "input.mkv", "-sl", "1e-8", "clip.webm").status).toBe(0);
+      rmSync(join(home, "input.mkv"));
+      createInput();
+      expect(pwebm("--cancel", "1").status).toBe(0);
+      expect(await main.exited).toBe(1);
+    });
+    const retry = pwebm("--retry", "2", "-sl", "1");
+    expect(retry.status, retry.stderr).toBe(0);
+    expectVideo("clip.webm", "vp9");
+  }, 20_000);
+
+  test("retry settings stay private if an existing history file is shared", () => {
+    createInput();
+    expect(pwebm("-i", "input.mkv", "-c:v", "ffv1", "first.mkv").status).toBe(0);
+    const db = join(home, ".config", "pwebm", "history.sqlite");
+    chmodSync(db, 0o644);
+    expect(pwebm("--retry", "1", "other.mkv").status).toBe(1);
+    expect(pwebm("-i", "input.mkv", "-c:v", "ffv1", "second.mkv").status).toBe(0);
+    chmodSync(db, 0o600);
+    expect(pwebm("--show", "2").stdout).toContain("Retry  unavailable");
+    expect(pwebm("--retry", "2", "other.mkv").status).toBe(1);
+  });
 
   function holdQueue(...flags: string[]) {
     expect(run("mkfifo", "input.fifo").status).toBe(0);

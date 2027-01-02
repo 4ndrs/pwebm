@@ -94,7 +94,8 @@ try {
 try {
   // try sending the args to the running process if there is one
   await ipcClient.sendMessage({
-    type: "enqueue",
+    // Older queues must reject retries rather than ignore their output protections.
+    type: parsedArgs.retry ? "retry" : "enqueue",
     data: parsedArgs,
   });
 
@@ -102,6 +103,11 @@ try {
     logToConsole: true,
   });
 } catch (error) {
+  if (parsedArgs.retry && !(error instanceof Error && "code" in error &&
+      (error.code === "ENOENT" || error.code === "ECONNREFUSED"))) {
+    logger.error("Could not confirm retry with the running queue. Check its version and queue before retrying.");
+    process.exit(1);
+  }
   logger.warn("No running instance found, starting a new queue");
 
   queue.push(parsedArgs);

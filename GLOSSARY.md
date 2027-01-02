@@ -11,6 +11,8 @@
   until the entry is cleared or expires.
 - **Size limit** — The target maximum WebM output size in MiB. Zero disables
   the limit. The limit applies to the whole output file.
+- **Manual retry** — A new request based on a saved result, optionally with
+  changed settings or a new destination. Its own result refers to the earlier ID.
 - **Attempt** — One try at encoding a request. An oversized WebM can trigger
   another attempt at a lower target bitrate.
 - **Pass** — One stage within an attempt. A two-pass WebM encode analyzes

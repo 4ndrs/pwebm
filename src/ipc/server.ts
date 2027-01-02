@@ -78,6 +78,7 @@ const startListener = () => {
             );
 
             break;
+          case "retry":
           case "enqueue":
             logger.info(
               "Received new encoding parameters, adding to the queue",
@@ -87,7 +88,7 @@ const startListener = () => {
 
             socket.end(
               JSON.stringify({
-                type: "enqueue",
+                type,
                 success: true,
               } satisfies ResponseSchema),
             );

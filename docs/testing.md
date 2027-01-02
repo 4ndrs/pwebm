@@ -28,6 +28,11 @@ and private homes to exercise results across queue exits, retries, cancellation,
 privacy controls, retention and storage errors. The packaged CLI check also
 reads back the mpv helper’s queued result after the main instance exits.
 
+Run `bun test tests/cli.test.ts -t retry` for manual retries, including
+cross-directory overrides, source changes, queue ordering, destination
+collisions and opt-outs. The packaged CLI also retries a helper submission
+to a new destination and verifies the video and linked history entry.
+
 ## mpv helper
 
 Run `bun run build:helper` and `bun test tests/helper.test.ts` from the root.

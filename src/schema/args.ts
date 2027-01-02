@@ -2,6 +2,7 @@ import { sep } from "node:path";
 import { z } from "zod";
 import { config } from "../config";
 import { expandHome } from "../paths";
+import { SourceStamps } from "./history";
 import { ConfigSchema } from "./config";
 
 function expandSubtitleHome(file: string) {
@@ -31,6 +32,7 @@ export const ArgsSchema = ConfigSchema.merge(
         startTime: z.string().optional(),
       })
       .optional(),
+    retry: z.object({ id: z.int().positive(), sources: SourceStamps }).optional(),
     noHistory: z.boolean().default(false),
     vf: z.string().optional(),
     extraParams: z.array(z.string()).optional(),
@@ -44,6 +46,7 @@ export const ArgsSchema = ConfigSchema.merge(
     cpuUsed: ConfigSchema.shape.cpuUsed.default(config.cpuUsed),
     deadline: ConfigSchema.shape.deadline.default(config.deadline),
     progressDetails: ConfigSchema.shape.progressDetails.default(config.progressDetails),
+    saveRetry: ConfigSchema.shape.saveRetry.default(config.saveRetry),
     historyLimit: ConfigSchema.shape.historyLimit.default(config.historyLimit),
     noLogFile: ConfigSchema.shape.noLogFile.default(config.noLogFile),
     sizeLimit: ConfigSchema.shape.sizeLimit.default(config.sizeLimit),
