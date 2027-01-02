@@ -1,3 +1,5 @@
+import { createConnection } from "node:net";
+import { createInterface } from "node:readline";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import {
@@ -215,7 +217,7 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
     expect(text).not.toContain("\x1b[2J");
     expect(text).not.toMatch(/\x1b\[[0-9;]*m/);
     expect(text).toContain("▂▆▄ 雪�[2J�clip.mkv  ffv1");
-    expect(text).toContain("1/1  single pass");
+    expect(text).toContain("0%  single pass");
     expect(text).toContain("✓ 1/1  雪�[2J�clip.mkv");
   });
 
@@ -435,6 +437,31 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
     );
   }
 
+  test("one subscription follows live queue changes and closes with the main instance", async () => {
+    const main = holdQueue();
+    await withQueue(main, async () => {
+      const socket = createConnection(join(home, "pwebm.sock"));
+      const lines = createInterface({ input: socket })[Symbol.asyncIterator]();
+      const next = async () => JSON.parse((await lines.next()).value);
+      try {
+        socket.write(JSON.stringify({ type: "subscribe" }));
+        const first = { stage: "FIRST-PASS", current: 1, total: 1, tries: 1 };
+        expect(await next()).toEqual(first);
+        expect(pwebm("-i", "later.mkv", "later.webm").status).toBe(0);
+        expect(await next()).toEqual({ ...first, total: 2 });
+        expect(pwebm("--cancel", "2").status).toBe(0);
+        expect(await next()).toEqual(first);
+        expect(JSON.parse(pwebm("-status").stdout)).toEqual(first);
+        expect(pwebm("--cancel", "1").status).toBe(0);
+        expect(await next()).toEqual({ stage: "IDLE" });
+        expect((await lines.next()).done).toBe(true);
+        expect(await main.exited).toBe(0);
+      } finally {
+        socket.destroy();
+      }
+    });
+  }, 20_000);
+
   test("queue lists stable IDs and safe names for active and waiting requests", async () => {
     const main = holdQueue();
     await withQueue(main, async () => {
@@ -625,6 +652,12 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
     writeFileSync(join(home, "ffmpeg"), `#!/bin/sh
 set -eu
 case " $* " in
+  *" -pass 1 "*)
+    while [ ! -f subscribed ]; do
+      [ -d "$HOME" ] && kill -0 "$PPID" || exit 1
+      sleep 0.02
+    done
+    ;;
   *" -pass 2 "*)
     if [ -f attempted ] && [ ! -f release ]; then
       printf 'total_size=1024\\nout_time_us=500000\\nprogress=continue\\n'
@@ -649,7 +682,19 @@ exec "$REAL_FFMPEG" "$@"
     const errors = new Response(main.stderr).text();
     const display = () => readFileSync(terminal, "utf8");
     await withQueue(main, async () => {
+      const socket = createConnection(join(home, "pwebm.sock"));
+      const lines = createInterface({ input: socket })[Symbol.asyncIterator]();
       try {
+        socket.write(JSON.stringify({ type: "subscribe" }));
+        const stages = new Set<string>();
+        for (;;) {
+          const snapshot = JSON.parse((await lines.next()).value);
+          if (snapshot.stage === "IDLE") continue;
+          stages.add(snapshot.stage + " " + snapshot.tries);
+          if (stages.size === 1) writeFileSync(join(home, "subscribed"), "");
+          if (snapshot.tries === 2 && snapshot.percentage === 50) break;
+        }
+        expect([...stages]).toEqual(["FIRST-PASS 1", "SECOND-PASS 1", "FIRST-PASS 2", "SECOND-PASS 2"]);
         const deadline = Date.now() + 5_000;
         while (!display().endsWith("Encoding 1 of 1: 50% (try 2)\n")) {
           if (main.exitCode !== null || Date.now() >= deadline) {
@@ -664,6 +709,8 @@ exec "$REAL_FFMPEG" "$@"
           stage: "SECOND-PASS", tries: 2, percentage: 50, current: 1, total: 2,
         });
       } finally {
+        socket.destroy();
+        writeFileSync(join(home, "subscribed"), "");
         writeFileSync(join(home, "release"), "");
       }
       expect(await main.exited).toBe(1);
@@ -1516,6 +1563,73 @@ exec "$REAL_FFMPEG" "$@"
     // 0.001 MiB over 500.4 ms gives 16,763 bits/s. Rounding to 500 ms gives 16,777.
     expect(encoded.stderr).toContain("Retrying with bitrate 16.76K");
   }, 30_000);
+
+  test("copied audio cannot jump progress past the middle of an ending clip", () => {
+    createAudioInput();
+    const result = pwebm("-i", "audio.mkv", "-ss", "1.5", "-c:v", "ffv1", "ending.mkv");
+    expect(result.status, result.stderr).toBe(0);
+    // Six frames, starting at output time zero. FFmpeg may report the
+    // source clock for copied audio even after trimming the output.
+    expect(result.stdout).toContain("Encoding 1 of 1: 50%");
+    expect(probeStreams("ending.mkv")).toEqual([
+      { codec_name: "ffv1", nb_read_frames: "6" },
+      { codec_name: "pcm_s16le", nb_read_frames: expect.any(String) },
+    ]);
+  });
+
+  test.each([
+    ["-ss", "1.5", "ffv1"], ["-to", "0.5", "ffv1"], ["-ss", "1.5", "libvpx-vp9"],
+  ])("live status measures only the selected range with %s %s and %s", async (flag, mark, encoder) => {
+    createAudioInput();
+    writeFileSync(join(home, "ffmpeg"), `#!/bin/sh
+set -eu
+[ "$2" != -version ] || exit 0
+case " $* " in
+  *" -pass 1 "*) exit 0 ;;
+esac
+wait_for_file() {
+  while [ ! -f "$1" ]; do
+    [ -d "$HOME" ] && kill -0 "$PPID" || exit 1
+    sleep 0.02
+  done
+}
+printf '%s\\n' "$@" > arguments
+touch ready
+wait_for_file start
+printf 'total_size=N/A\\nout_time_'
+sleep 0.1
+printf 'us=250000\\nprogress=continue\\n'
+wait_for_file advance
+printf 'total_size=1024\\nout_time_us=1100000\\nprogress=continue\\n'
+wait_for_file finish
+`, { mode: 0o700 });
+    const { cwd, env } = sandbox();
+    const main = Bun.spawn([process.execPath, cli, "-i", "audio.mkv", flag, mark, "-c:v", encoder, "out.mkv"], {
+      cwd, env: { ...env, PATH: `${home}:${env.PATH}` }, stdout: "pipe", stderr: "pipe",
+    });
+    await withQueue(main, async () => {
+      const waitFor = async (check: () => boolean) => {
+        const deadline = Date.now() + 3000;
+        while (!check() && Date.now() < deadline) await Bun.sleep(20);
+      };
+      try {
+        await waitFor(() => existsSync(join(home, "ready")));
+        const snapshot = () => JSON.parse(pwebm("-status").stdout);
+        const initial = snapshot();
+        writeFileSync(join(home, "start"), "");
+        await waitFor(() => snapshot().percentage > 0);
+        expect(readFileSync(join(home, "arguments"), "utf8")).toContain(`-i\naudio.mkv\n${flag}\n${mark}\n`);
+        expect(snapshot().percentage).toBe(50);
+        expect(initial.percentage).toBe(0);
+        writeFileSync(join(home, "advance"), "");
+        await waitFor(() => snapshot().percentage !== 50);
+        expect(snapshot().percentage).toBe(99);
+      } finally {
+        for (const file of ["start", "advance", "finish"]) writeFileSync(join(home, file), "");
+        await main.exited;
+      }
+    });
+  }, 15_000);
 
   test("unknown duration omits live progress and a failed limit leaves the queue running", async () => {
     createInput("-live", "1");

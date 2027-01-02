@@ -1,4 +1,5 @@
 import { seekRange } from "./request";
+import { status } from "./status";
 import type { QueueCommand } from "./schema/ipc";
 import { basename } from "node:path";
 import { safeText, interactive, TerminalProgress, type Pass } from "./terminal";
@@ -63,6 +64,7 @@ const push = (args: ArgsSchema) => {
   if (parsedArgs.noLogFile) args.noHistory = true;
   store.queue.push({ id: store.nextId++, args, attempts: 0 });
   store.total++;
+  status.refresh();
   if (!store.abort) refresh?.();
 };
 
@@ -174,6 +176,7 @@ async function control(command: QueueCommand) {
   const [request] = store.queue.splice(index, 1);
   if (command.action === "--cancel") {
     store.total--;
+    status.refresh();
     recordHistory(request, "cancelled");
     if (!store.queue.length && !store.active) store.pause?.resolve();
     refresh?.();

@@ -3,9 +3,26 @@ import type { PassProgress, StatusSchema } from "./schema/status";
 
 let progress: PassProgress | undefined;
 
+const listeners = new Set<() => void>();
+
+function refresh() {
+  for (const listener of listeners) listener();
+}
+
+function update(next?: PassProgress) {
+  progress = next;
+  refresh();
+}
+
 export const status = {
+  refresh,
+  subscribe(listener: () => void) {
+    listeners.add(listener);
+    listener();
+    return () => listeners.delete(listener);
+  },
   reset() {
-    progress = undefined;
+    update();
   },
   getStatus(): StatusSchema {
     if (!progress) {
@@ -20,12 +37,12 @@ export const status = {
     };
   },
   updateFirstPass(tries = 1) {
-    progress = { stage: "FIRST-PASS", tries };
+    update({ stage: "FIRST-PASS", tries });
   },
   updateSinglePass(percentage?: number) {
-    progress = { stage: "SINGLE-PASS", percentage };
+    update({ stage: "SINGLE-PASS", percentage });
   },
   updateSecondPass(percentage?: number, tries = 1) {
-    progress = { stage: "SECOND-PASS", tries, percentage };
+    update({ stage: "SECOND-PASS", tries, percentage });
   },
 };

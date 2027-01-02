@@ -12,6 +12,7 @@ export function loadHelper(
     cropbox: { w: 120, h: 60, x: 8, y: 6 },
     timestamps: { start: "0.5", end: "1.5" },
   },
+  bridge = false,
 ) {
   const keys = new Map<string, () => void>();
   const calls: { name: string; args: string[]; detach?: boolean }[] = [];
@@ -35,12 +36,16 @@ export function loadHelper(
   type Response = { status: number; stdout: string; stderr: string };
   const cancellations: unknown[] = [];
   let reply: ((ok: boolean, value?: Response) => void) | undefined;
+  const ipc: string[][] = [];
+  const handlers = new Map<string, (...args: string[]) => void>();
   const mp = {
+    register_script_message: bridge ? (key: string, handler: (...args: string[]) => void) => handlers.set(key, handler) : undefined,
     get_time: () => now,
     get_osd_size: () => size,
     get_script_name: () => "pwebm_helper",
     input_set_section_mouse_area(_name: string, ...rect: number[]) { area = rect; },
     commandv(command: string, _section: string, arg?: string) {
+      if (command === "script-message-to") ipc.push(Array.from(arguments));
       if (command === "enable-section") {
         assert(area, "never enable a full-window binding");
         assert(!arg?.includes("allow-vo-dragging"));
@@ -100,6 +105,10 @@ export function loadHelper(
       return selection;
     },
     command_native(command: typeof calls[number]) {
+      if (Array.isArray(command)) {
+        ipc.push([...command]);
+        return { client_id: ipc.length };
+      }
       // Copy the arguments out of the script’s VM context.
       calls.push({ ...command, args: [...command.args] });
       assert.equal(command.detach, true, "status must not block mpv");
@@ -136,7 +145,8 @@ export function loadHelper(
     },
   });
   return {
-    calls, messages, overlays, feedback, cancellations,
+    calls, messages, overlays, feedback, cancellations, ipc,
+    message(name: string, ...args: string[]) { handlers.get(name)?.(...args); },
     get pendingTimers() { return timers.size; },
     get area() { return enabled ? area : undefined; },
     get feedbackSize() { return feedbackSize; },
