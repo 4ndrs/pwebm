@@ -84,8 +84,17 @@ function save(results: Result[]) {
   })();
 }
 
+function localTimestamp(iso: string) {
+  const date = new Date(iso);
+  const two = (n: number) => String(n).padStart(2, "0");
+  const day = [date.getFullYear(), two(date.getMonth() + 1), two(date.getDate())].join("-");
+  const time = [date.getHours(), date.getMinutes(), date.getSeconds()].map(two).join(":");
+  return day + " " + time;
+}
+
 function format(id: number, result: Result, detail: boolean) {
-  const { name, finished, elapsed, bytes, attempts, limit, outputRange } = result;
+  const { name, elapsed, bytes, attempts, limit, outputRange } = result;
+  const finished = localTimestamp(result.finished);
   const size = fileSize(bytes);
   const time = (elapsed / 1000).toFixed(2) + " s";
   const title = `#${id}  ${result.state}  ${name}`;

@@ -371,6 +371,20 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
     expect(detail).not.toContain("Size limit");
   });
 
+  test("history shows the same result in the viewer's local time across midnight", async () => {
+    expect(pwebm("-i", "missing.mkv", "clip.webm").status).toBe(1);
+    // These zones have the same wall clock on consecutive calendar days.
+    const west = run("env", "TZ=Pacific/Honolulu", process.execPath, cli, "--show", "1");
+    const east = run("env", "TZ=Pacific/Kiritimati", process.execPath, cli, "--history");
+    const finished = west.stdout.match(/^Finished  (.+)$/m)?.[1];
+    expect(finished).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+    const nextDay = new Date(finished!.replace(" ", "T") + "Z");
+    nextDay.setUTCDate(nextDay.getUTCDate() + 1);
+    expect(east.stdout.trim()).toEndWith(nextDay.toISOString().slice(0, 19).replace("T", " "));
+    const list = await terminalEncode(["--history"], 90, { TZ: "Pacific/Honolulu" });
+    expect(Bun.stripANSI(list.text).trim()).toEndWith(finished!.slice(0, 16));
+  });
+
   test("terminal history keeps long names on one line and honors NO_COLOR", async () => {
     const name = "long-字幕-".repeat(10) + ".webm";
     expect(pwebm("-i", "missing.mkv", name).status).toBe(1);

@@ -236,8 +236,8 @@ Results include clips submitted from mpv. For example, after a failed encode
 and a successful one, plain output looks like this
 
 ```text
-#42  completed  opening.webm  3.92 MiB  12.51 s  2027-01-01T10:02:14.000Z
-#41  failed  ending.webm  8.30 s  2027-01-01T10:02:01.000Z
+#42  completed  opening.webm  3.92 MiB  12.51 s  2027-01-01 10:02:14
+#41  failed  ending.webm  8.30 s  2027-01-01 10:02:01
 ```
 
 In a terminal, the list fits the available width. Narrow windows shorten names and hide some columns. Run `pwebm --show 41` for the failure reason, input and output ranges when
@@ -256,7 +256,7 @@ Set `historyLimit` in the [configuration file](#configuration-file) before
 starting the queue. Values from 1 to 10000 trim history on the next recorded
 result. Zero stops recording and keeps existing entries.
 
-History includes local output filenames and UTC completion times. URLs and names containing `?` or `#` appear as `stream`. It omits
+History shows completion times in your current local time zone. It includes local output filenames. URLs and names containing `?` or `#` appear as `stream`. It omits
 directories, input names, raw arguments and FFmpeg diagnostics. Use
 `--no-history` for one request. The separate [diagnostic log](#logging)
 can still contain those details. `--no-log-file` skips history for the

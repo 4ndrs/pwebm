@@ -89,7 +89,7 @@ export function historyLine(
   const suffix = [
     width >= 46 && (size || "—").padStart(11),
     width >= 58 && time.padStart(9),
-    width >= 76 && finished.slice(0, 16).replace("T", " ") + "Z",
+    width >= 76 && finished.slice(0, 16),
   ].filter(Boolean).join("  ");
   const room = width - prefix.length - (suffix ? suffix.length + 2 : 0);
   const label = fit(name, room);
