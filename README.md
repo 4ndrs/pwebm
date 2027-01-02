@@ -4,7 +4,9 @@ Encode size-limited WebM clips with FFmpeg. pwebm queues requests so you can sel
 
 ## Installation
 
-Install [Bun](https://bun.sh/) and make sure `ffmpeg` and `ffprobe` are on your `PATH`. The default VP9 encoder requires an FFmpeg build with `libvpx-vp9`.
+Install [Bun](https://bun.sh/). It runs pwebm’s [TypeScript source](./src/main.ts) directly, so you don’t need to build the CLI.
+
+Make sure `ffmpeg` and `ffprobe` are on your `PATH`. The default VP9 encoder requires an FFmpeg build with `libvpx-vp9`.
 
 Install the published package from npm and encode a clip in the current directory.
 
@@ -13,7 +15,19 @@ bun install -g pwebm
 pwebm -i input.mkv clip.webm
 ```
 
-To install the latest commits directly from GitHub, run `bun install -g git+https://github.com/4ndrs/pwebm.git`. Bun runs the [TypeScript entry point](./pwebm) directly.
+### Install from GitHub
+
+To try unreleased changes, install the latest commit on `main`.
+
+```bash
+bun install -g git+https://github.com/4ndrs/pwebm.git
+```
+
+To get new commits later, update the Git installation.
+
+```bash
+bun update -g pwebm
+```
 
 ## From mpv
 
