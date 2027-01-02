@@ -1,0 +1,67 @@
+#compdef pwebm
+
+local word
+for word in "${(@)words[2,CURRENT-1]}"; do
+  if [[ $word == -ep || $word == --extra-params ]]; then
+    _message -r "Remaining arguments go directly to FFmpeg"
+    return
+  fi
+done
+
+local -a specs
+if (( CURRENT == 2 )) || [[ $words[2] == --retry ]]; then
+  specs+=('--retry[Requeue by history ID with optional overrides]: : _message -r "History ID from pwebm --history"')
+fi
+
+# Only the shared options below are valid overrides for a retry.
+if [[ $words[2] == --retry ]]; then
+  specs+=('1:output file:{ _path_files -/ || _message -r "Choose a new filename (.webm, .mkv, .mp4, .mov or .avi)" }')
+else
+  specs+=(
+    '1:output file:_files'
+    '*-i[Read an input file]:input file:_files'
+    '*-ss[Set the start time in seconds or HH:MM:SS.sss]: : _message -r "Start time in seconds or HH\:MM\:SS.sss"'
+    '*-to[Set the stop time in seconds or HH:MM:SS.sss]: : _message -r "Stop time in seconds or HH\:MM\:SS.sss"'
+    '*-vf[Apply FFmpeg video filters]: : _message -r "Filter chain, e.g. scale=640\:-2"'
+    '*-c\:v[Choose a video encoder such as libvpx-vp9]: : _message -r "FFmpeg encoder, e.g. libvpx-vp9"'
+    '*-subs[Burn subtitles from the first input]'
+    '*--subs-file[Burn an external subtitle file]:subtitle file:_files'
+    '*--no-subs[Disable subtitle burning]'
+    '*--video-path[Choose the directory for generated filenames]:video directory:_path_files -/'
+    {-ep,--extra-params}'[Pass all remaining arguments to FFmpeg]'
+  )
+fi
+
+# Standalone commands are mutually exclusive and take no encode options.
+_arguments \
+  - actions \
+    '(-)'{-h,--help}'[Show usage and options]' \
+    '(-)'{-v,--version}'[Show version and license]' \
+    '(-)-kill[Stop the active encode and discard all waiting requests]' \
+    '(-)-status[Print queue status as JSON]' \
+    '(-)--mpv-bridge[Print the bundled mpv bridge path]' \
+    '(-)--queue[List active and waiting requests with IDs]' \
+    '(-)--pause-queue[Let the active request finish and hold waiting requests]' \
+    '(-)--resume-queue[Resume processing waiting requests]' \
+    '(-)--cancel[Cancel one request by ID and keep the rest]: : _message -r "Request ID from pwebm --queue"' \
+    '(-)--prioritize[Move a waiting request to the front by ID]: : _message -r "Request ID from pwebm --queue"' \
+    '(-)--history[List recent results with history IDs]' \
+    '(-)--show[Inspect a saved result by history ID]: : _message -r "History ID from pwebm --history"' \
+    '(-)--clear-history[Delete saved results and retry settings, keeping media files]' \
+  - request \
+    "$specs[@]" \
+    '*'{-sl,--size-limit}'[Limit WebM size in MiB, or use 0 for no limit]: : _message -r "Size in MiB, 0 to disable"' \
+    '*-crf[Set the numeric constant rate factor]: : _message -r "CRF number, lower for higher quality"' \
+    '*-deadline[Choose libvpx compression effort (good or best)]:deadline:(good best)' \
+    '*-cpu-used[Set libvpx speed from 0 to 5, higher is faster]:speed:(0 1 2 3 4 5)' \
+    '--no-log-file[Skip the diagnostic log and history]' \
+    '--no-history[Skip history for this request]' \
+    '--no-retry[Keep a summary without saving retry settings]' \
+    '--progress-details[Show codec and settings above encoding progress]'
+local result=$?
+
+# Show the description even when Tab expands a unique option immediately.
+if [[ $PREFIX == -* ]] && (( compstate[nmatches] == 1 )); then
+  compstate[list]='list force'
+fi
+return $result

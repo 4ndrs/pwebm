@@ -13,6 +13,7 @@
   },
   "files": [
     "pwebm-helper.js",
+    "completions/_pwebm",
     "pwebm-bridge.run",
     "mpv/LICENSE",
     "mpv/README.md",
