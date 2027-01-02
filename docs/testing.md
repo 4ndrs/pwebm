@@ -21,6 +21,13 @@ That keeps configuration, logs, sockets, pass files and output separate from
 a running copy of pwebm. The Unix suite skips Windows because it uses FIFOs
 and TMPDIR alone cannot isolate a Windows named pipe.
 
+## Encoding history
+
+Run `bun test tests/cli.test.ts -t history`. These checks use fresh processes
+and private homes to exercise results across queue exits, retries, cancellation,
+privacy controls, retention and storage errors. The packaged CLI check also
+reads back the mpv helper’s queued result after the main instance exits.
+
 ## mpv helper
 
 Run `bun run build:helper` and `bun test tests/helper.test.ts` from the root.

@@ -1,3 +1,4 @@
+import { isWebm } from "./request";
 import type { ArgsSchema } from "./schema/args";
 import path from "node:path";
 import { statSync } from "node:fs";
@@ -45,19 +46,28 @@ function elapsed(start: number) {
   return [Math.floor(seconds / 60), seconds % 60].map(n => String(n).padStart(2, "0")).join(":");
 }
 
-function fileSize(file: string, cwd: string) {
+export function localOutput(file: string) {
+  if (file === "-") return;
+  if (file.startsWith("file:")) return file.slice(5);
+  if (path.isAbsolute(file) || !/^[a-z][a-z0-9+.-]*:/i.test(file)) return file;
+}
+
+export function outputBytes(file: string, cwd: string) {
   try {
-    if (!path.isAbsolute(file) && !file.startsWith("file:") && /^[a-z][a-z0-9+.-]*:/i.test(file)) return "";
-    const local = file.replace(/^file:/, "");
+    const local = localOutput(file);
+    if (!local) return;
     const stat = statSync(path.isAbsolute(local) ? local : cwd + path.sep + local);
-    if (!stat.isFile()) return "";
-    return stat.size >= 1024 ** 2
-      ? (stat.size / 1024 ** 2).toFixed(2) + " MiB"
-      : (stat.size / 1024).toFixed(2) + " KiB";
+    if (stat.isFile()) return stat.size;
   } catch {
     // Successful direct output may have no local file to measure.
-    return "";
   }
+}
+
+export function fileSize(bytes?: number) {
+  if (bytes === undefined) return "";
+  return bytes >= 1024 ** 2
+    ? (bytes / 1024 ** 2).toFixed(2) + " MiB"
+    : (bytes / 1024).toFixed(2) + " KiB";
 }
 
 export type Pass = "first" | "second" | "single";
@@ -67,6 +77,25 @@ const clear = "\r\x1b[K";
 // Reserve the last column to avoid wrapping. Never cut an ANSI escape in half.
 function bounded(line: string, width: number) {
   return Bun.stringWidth(line) > width ? fit(Bun.stripANSI(line), width) : line;
+}
+
+export function historyLine(
+  id: number, state: "completed" | "cancelled" | "failed", name: string,
+  size: string, time: string, finished: string,
+) {
+  const width = available();
+  const style = state === "completed" ? "mint" : state === "failed" ? "red" : "amber";
+  const prefix = ("#" + id).padEnd(5) + " " + state.padEnd(9) + "  ";
+  const suffix = [
+    width >= 46 && (size || "—").padStart(11),
+    width >= 58 && time.padStart(9),
+    width >= 76 && finished.slice(0, 16),
+  ].filter(Boolean).join("  ");
+  const room = width - prefix.length - (suffix ? suffix.length + 2 : 0);
+  const label = fit(name, room);
+  const gap = " ".repeat(Math.max(0, room - Bun.stringWidth(label)));
+  const line = paint(style, prefix) + label + (suffix ? gap + "  " + paint("muted", suffix) : "");
+  return bounded(line, width);
 }
 
 export class TerminalProgress {
@@ -95,7 +124,7 @@ export class TerminalProgress {
       const codec = new Map([
         ["libvpx-vp9", "VP9"], ["libvpx", "VP8"], ["libx264", "H.264"],
       ]).get(encoder) ?? safeText(encoder);
-      const settings = encoder.includes("libvpx")
+      const settings = isWebm(encoder)
         ? args.sizeLimit > 0 ? `${args.sizeLimit} MiB limit` : "no size limit"
         : args.extraParams?.length ? `CRF ${args.crf}` : "audio copied";
       this.details = codec + "  ·  " + settings;
@@ -174,7 +203,7 @@ export class TerminalProgress {
     this.clear();
     const width = available();
     const count = this.position();
-    const size = fileSize(this.file, this.args.cwd);
+    const size = fileSize(outputBytes(this.file, this.args.cwd));
     const info = [width >= 30 && size, width >= 54 && elapsed(this.start)].filter(Boolean).join("  ·  ");
     const name = fit(this.name, width - count.length - 4 - (info ? info.length + 2 : 0));
     const line = paint("mint", "✓ ") + paint("muted", count) + "  " + name +

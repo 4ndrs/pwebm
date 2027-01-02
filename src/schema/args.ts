@@ -31,6 +31,7 @@ export const ArgsSchema = ConfigSchema.merge(
         startTime: z.string().optional(),
       })
       .optional(),
+    noHistory: z.boolean().default(false),
     vf: z.string().optional(),
     extraParams: z.array(z.string()).optional(),
     // the next ones come from the config schema
@@ -43,6 +44,7 @@ export const ArgsSchema = ConfigSchema.merge(
     cpuUsed: ConfigSchema.shape.cpuUsed.default(config.cpuUsed),
     deadline: ConfigSchema.shape.deadline.default(config.deadline),
     progressDetails: ConfigSchema.shape.progressDetails.default(config.progressDetails),
+    historyLimit: ConfigSchema.shape.historyLimit.default(config.historyLimit),
     noLogFile: ConfigSchema.shape.noLogFile.default(config.noLogFile),
     sizeLimit: ConfigSchema.shape.sizeLimit.default(config.sizeLimit),
     videoPath: ConfigSchema.shape.videoPath.default(config.videoPath),

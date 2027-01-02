@@ -9,6 +9,7 @@ import {
   MAX_WEBM_ATTEMPTS,
 } from "./constants";
 
+import { HistoryCommand } from "./schema/history";
 import { safeText } from "./terminal";
 import { config } from "./config";
 import { QueueAction, QueueCommand, RequestAction } from "./schema/ipc";
@@ -39,6 +40,7 @@ const RECOGNIZED_ARGS = [
   "--extra-params",
   "--video-path",
   "--no-log-file",
+  "--no-history",
   "--progress-details",
 ];
 
@@ -65,6 +67,10 @@ Options:
   --resume-queue             Resume a paused queue
   --cancel ID                Cancel one request, leaving the rest of the queue intact
   --prioritize ID            Move a waiting request to the front of the queue
+  --history                  List recent encoding results, newest first
+  --show ID                  Inspect one result by history ID
+  --clear-history            Delete all saved results and keep media files
+  --no-history               Skip saving a result for this request
   -status                    Show JSON status with the current request and queue total while encoding
   -i <input>                 The input file to encode
   -ss <start_time>           The start time (same as ffmpeg's -ss)
@@ -88,7 +94,8 @@ Options:
   --video-path <path>        The video path where the video files are stored (default is ${config.videoPath})
                              this is overridden if the output file is specified
   --progress-details         Show codec and encoding settings above terminal progress
-  --no-log-file              Don't log to the log file
+  --no-log-file              Skip this process’s log and this request’s history
+                              Starting a queue this way disables both for the whole queue
   -ep, --extra-params <params>
                              The extra parameters to pass to ffmpeg, these will be appended making it
                              possible to override some defaults. This option has to be the last one, everything
@@ -111,6 +118,16 @@ const logInvalidNumber = (arg: string, value: number) =>
   );
 
 const argv = Bun.argv.slice(2);
+
+if (["--history", "--show", "--clear-history"].includes(argv[0])) {
+  const command = HistoryCommand.safeParse(argv);
+  if (!command.success) {
+    console.error(`Usage: pwebm ${argv[0]}${argv[0] === "--show" ? " ID" : ""}`);
+    process.exit(1);
+  }
+  const { historyCommand } = await import("./history");
+  process.exit(historyCommand(command.data));
+}
 
 if (argv.length === 1 && argv[0] === "--mpv-bridge") {
   if (process.platform !== "win32") {
@@ -385,6 +402,11 @@ for (let index = 0; index < argv.length; index++) {
 
   if (arg === "--progress-details") {
     rawArgs.progressDetails = true;
+    continue;
+  }
+
+  if (arg === "--no-history") {
+    rawArgs.noHistory = true;
     continue;
   }
 

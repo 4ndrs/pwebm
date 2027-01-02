@@ -48,7 +48,7 @@ export function createPassLogs() {
       [Symbol.dispose]: logs.dispose,
     };
   } catch (error) {
-    throw new EncodingError(`Could not prepare FFmpeg pass logs: ${error}`);
+    throw new EncodingError(`Could not prepare FFmpeg pass logs: ${error}`, "Could not prepare FFmpeg pass logs");
   }
 }
 
@@ -65,7 +65,7 @@ export function stageWebmOutput(
     const protectInput = (existing: Stats, input: string) => {
       const source = statSync(fromCwd(input), { throwIfNoEntry: false });
       if (source?.dev === existing.dev && source.ino === existing.ino) {
-        throw new EncodingError(`Output would overwrite an input: ${file}`);
+        throw new EncodingError(`Output would overwrite an input: ${file}`, "Output would overwrite an input");
       }
     };
 
@@ -84,7 +84,7 @@ export function stageWebmOutput(
     const requested = fromCwd(fileProtocol ? file.slice(5) : file);
     // basename would strip a directory separator and allow replacing a dangling link.
     if (requested.endsWith("/") || requested.endsWith(path.sep)) {
-      throw new EncodingError(`Expected an output filename, got a directory path: ${file}`);
+      throw new EncodingError(`Expected an output filename, got a directory path: ${file}`, "Expected an output filename");
     }
     const entry = lstatSync(requested, { throwIfNoEntry: false });
     const destination = entry
@@ -114,7 +114,7 @@ export function stageWebmOutput(
         try {
           return statSync(staged).size;
         } catch (error) {
-          throw new EncodingError(`Could not check the size of ${file}: ${error}`);
+          throw new EncodingError(`Could not check the size of ${file}: ${error}`, "Could not measure output size");
         }
       },
       publish() {
@@ -124,7 +124,7 @@ export function stageWebmOutput(
           }
           renameSync(staged, destination);
         } catch (error) {
-          throw new EncodingError(`Could not publish ${file}: ${error}`);
+          throw new EncodingError(`Could not publish ${file}: ${error}`, "Could not publish output");
         }
         logger.info(`Saved WebM to ${destination}`);
       },
@@ -132,6 +132,6 @@ export function stageWebmOutput(
     };
   } catch (error) {
     if (error instanceof EncodingError) throw error;
-    throw new EncodingError(`Could not prepare ${file}: ${error}`);
+    throw new EncodingError(`Could not prepare ${file}: ${error}`, "Could not prepare output");
   }
 }

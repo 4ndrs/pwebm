@@ -52,6 +52,10 @@ If you omit the output file, pwebm generates a name from the Unix timestamp in m
 | `-kill` | Stop the active encode and discard pending requests. |
 | `--mpv-bridge` | Print the bundled bridge path for the [mpv helper](mpv/README.md#installation), or nothing when unavailable. |
 | `-status` | Print the [queue status](#queue-status) as JSON and exit. |
+| `--history` | List [encoding history](#encoding-history), newest first. |
+| `--show ID` | Inspect a saved result by history ID. |
+| `--clear-history` | Clear saved results. Media files are unaffected. |
+| `--no-history` | Skip history for this request. |
 | `--queue` | [List active and waiting requests](#manage-the-queue) and their IDs. |
 | `--cancel ID` | Stop one active request or remove one waiting request. |
 | `--prioritize ID` | Move a waiting request to the front of the line. |
@@ -225,6 +229,40 @@ If no main instance is running, `pwebm -status` exits with code 1 and prints no 
 
 If a probe, FFmpeg pass or size check fails, the main instance reports the request number and continues with the next request. It exits with code 1 after the queue drains if any request failed. Use `pwebm -kill` to stop the whole queue.
 
+## Encoding history
+
+Run `pwebm --history` after a batch finishes or while another clip encodes.
+Results include clips submitted from mpv. For example, after a failed encode
+and a successful one, plain output looks like this
+
+```text
+#42  completed  opening.webm  3.92 MiB  12.51 s  2027-01-01 10:02:14
+#41  failed  ending.webm  8.30 s  2027-01-01 10:02:01
+```
+
+In a terminal, the list fits the available width. Narrow windows shorten names and hide some columns. Run `pwebm --show 41` for the failure reason, input and output ranges when
+specified, requested WebM limit and number of attempts. Elapsed time excludes
+waiting. A two-pass encode counts as one attempt. Automatic size retries share
+the same entry. Sizes are measured only for completed regular files.
+A cancelled request may have zero attempts. Abrupt crashes can leave no result.
+
+History IDs persist across sessions. Use the separate IDs from `--queue` to
+control live requests. `pwebm --clear-history` deletes all saved entries,
+leaving files, logs and live requests alone. Requests that finish later can
+still add new entries.
+
+pwebm keeps the newest 100 results in `~/.config/pwebm/history.sqlite`.
+Set `historyLimit` in the [configuration file](#configuration-file) before
+starting the queue. Values from 1 to 10000 trim history on the next recorded
+result. Zero stops recording and keeps existing entries.
+
+History shows completion times in your current local time zone. It includes local output filenames. URLs and names containing `?` or `#` appear as `stream`. It omits
+directories, input names, raw arguments and FFmpeg diagnostics. Use
+`--no-history` for one request. The separate [diagnostic log](#logging)
+can still contain those details. `--no-log-file` skips history for the
+submitting request and, when used to start the main instance, for its entire
+queue. If saving fails, pwebm warns and continues encoding.
+
 ## Logging
 
 By default, pwebm appends diagnostic messages and FFmpeg arguments to `~/.config/pwebm/pwebm.log`. You can follow the log with `tail -f`. Arrange log rotation separately if needed.
@@ -235,7 +273,7 @@ Use `--no-log-file` to skip file logging for one invocation while keeping termin
 pwebm --no-log-file -i input.mkv clip.webm
 ```
 
-The main instance controls logging for the encodes it runs. Passing the flag to a later invocation only affects that submitting process. To disable file logging across invocations, set `noLogFile = true` in the configuration file before starting the queue.
+The main instance controls logging for the encodes it runs. For a later invocation, the flag suppresses the submitting process’s log and the request’s history entry. The main instance can still log the encode. To disable file logging across invocations, set `noLogFile = true` in the configuration file before starting the queue.
 
 ## Configuration file
 
@@ -251,6 +289,7 @@ Set defaults in `~/.config/pwebm/config.toml`. Command-line options override the
 | `sizeLimit` | `--size-limit` |
 | `videoPath` | `--video-path` |
 | `progressDetails` | `--progress-details` |
+| `historyLimit` | Configuration only. Default 100. |
 | `noLogFile` | `--no-log-file` |
 
 ### Example configuration
