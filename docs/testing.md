@@ -21,6 +21,18 @@ That keeps configuration, logs, sockets, pass files and output separate from
 a running copy of pwebm. The Unix suite skips Windows because it uses FIFOs
 and TMPDIR alone cannot isolate a Windows named pipe.
 
+## Zsh completion
+
+Run `bun test tests/zsh.test.ts` with npm, tar and zsh installed. The tests
+skip Windows and hosts without zsh. They pack the checkout, extract it under
+a temporary home and use a symlink like a global installation. A clean
+interactive zsh receives Tab through a pseudo-terminal. The test reads
+the suggestions and edited line without submitting the command.
+
+The option list must include every flag and alias in `pwebm --help`.
+When adding an option, update [the completion](../completions/_pwebm)
+and check whether it applies to a new encode, a retry or a standalone command.
+
 ## Encoding history
 
 Run `bun test tests/cli.test.ts -t history`. These checks use fresh processes

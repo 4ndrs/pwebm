@@ -29,6 +29,27 @@ To get new commits later, update the Git installation.
 bun update -g pwebm
 ```
 
+### Zsh completion
+
+After `bun install -g pwebm` or `npm install -g pwebm`, put the following
+in `~/.zshrc` after setting up your `PATH`. Zsh follows the executable's
+symlink to find the completion bundled with the active installation.
+
+```zsh
+if (( $+commands[pwebm] )); then
+  fpath=("${commands[pwebm]:A:h}/completions" $fpath)
+fi
+autoload -Uz compinit
+compinit
+```
+
+If your shell framework already runs `compinit`, put the `if` block before
+the framework loads and skip the last two lines. Open a new shell and press
+Tab after `pwebm --` to browse commands or after `pwebm -deadline ` to
+choose `good` or `best`. Completion runs locally without invoking pwebm.
+For IDs, check `pwebm --queue` or `pwebm --history`. After `-ep` or
+`--extra-params`, the remaining arguments belong to FFmpeg.
+
 ## From mpv
 
 Starting with 1.3.0, pwebm includes an optional mpv helper. Install
