@@ -213,6 +213,8 @@ var overlayCanvas = function (size, minWidth, minHeight, scale) {
 };
 var panelBounds;
 var drawStatus = function (status) {
+    if (manager)
+        return;
     var size = mp.get_osd_size();
     var width = 270;
     var active = status.stage !== "IDLE";
@@ -511,6 +513,200 @@ var receiveStatus = function (id, event, line) {
     clearTimeout(bridgeTimeout);
     bridgeTimeout = setTimeout(fallbackToPolling, 30000);
 };
+function readQueue(stdout) {
+    try {
+        var view = JSON.parse(stdout);
+        if (typeof view.session === "string" && view.session &&
+            typeof view.paused === "boolean" && Array.isArray(view.requests) &&
+            view.requests.every(function (row) { return row && typeof row.label === "string" &&
+                typeof row.active === "boolean" && count(row.id) &&
+                Array.isArray(row.ranges) && row.ranges.length <= 2 &&
+                row.ranges.every(function (range) { return typeof range === "string"; }); }))
+            return view;
+    }
+    catch (_a) {
+        // Older CLIs may print usage instead of JSON.
+    }
+}
+var queueText = function (text) { return text.replace(/[{}\\\x00-\x1f\x7f-\x9f\u2028\u2029]/g, " "); };
+// mpv's ES5 engine indexes UTF-16 units. Budget a full em per glyph.
+function shortName(label) {
+    var glyphs = queueText(label).match(/[\ud800-\udbff][\udc00-\udfff]|./g) || [];
+    return glyphs.length <= 18 ? glyphs.join("") :
+        glyphs.slice(0, 12).join("") + "…" + glyphs.slice(-5).join("");
+}
+var manager;
+function openManager() {
+    var panel = mp.create_osd_overlay("ass-events");
+    var view;
+    var notice = "Loading…";
+    var timer;
+    var pending;
+    var selected;
+    var busy = false;
+    var confirming = false;
+    var firstSnapshot = true;
+    function move(delta) {
+        if (!view || busy)
+            return;
+        confirming = false;
+        notice = "";
+        var rows = view.requests;
+        var index = selected ? rows.indexOf(selected) + delta : 0;
+        selected = rows[Math.max(0, Math.min(rows.length - 1, index))];
+        draw();
+    }
+    function send() {
+        var _a = [];
+        for (var _i = 0; _i < arguments.length; _i++) {
+            _a[_i] = arguments[_i];
+        }
+        var action = _a[0], row = _a[1];
+        if (!view || busy)
+            return;
+        confirming = false;
+        busy = true;
+        var command = JSON.stringify({ session: view.session, action: action, id: row === null || row === void 0 ? void 0 : row.id, active: row === null || row === void 0 ? void 0 : row.active });
+        // Supersede a read immediately. A confirmed action owns its own timeout.
+        if (pending !== undefined)
+            mp.abort_async_command(pending);
+        refresh(command);
+        draw();
+    }
+    var keys = {
+        ESC: close,
+        UP: function () { return move(-1); },
+        DOWN: function () { return move(1); },
+        ENTER: function () {
+            if (selected && confirming)
+                send("--cancel", selected);
+            else if (selected && !selected.active)
+                send("--prioritize", selected);
+        },
+        x: function () {
+            if (!selected || busy)
+                return;
+            confirming = !confirming;
+            draw();
+        },
+        p: function () { return send((view === null || view === void 0 ? void 0 : view.paused) ? "--resume-queue" : "--pause-queue"); },
+    };
+    function draw() {
+        var rows = (view === null || view === void 0 ? void 0 : view.requests) || [];
+        var width = 490;
+        var ranges = (selected === null || selected === void 0 ? void 0 : selected.ranges) || [];
+        var height = 114 + ranges.length * 19 + 30 * Math.min(7, rows.length);
+        var canvas = overlayCanvas(mp.get_osd_size(), width + 40, height + 126, Math.max(0.5, Math.min(2, options.statusScale)));
+        panel.res_x = canvas.width;
+        panel.res_y = canvas.height;
+        var left = Math.round((canvas.width - width) / 2);
+        // Keep room for the feedback capsule even with seven rows on a small player.
+        var top = Math.max(106, Math.round((canvas.height - height) / 2));
+        panelBounds = {
+            left: left / canvas.width, right: (left + width) / canvas.width,
+            top: top / canvas.height, bottom: (top + height) / canvas.height,
+        };
+        redrawFeedback === null || redrawFeedback === void 0 ? void 0 : redrawFeedback();
+        var accent = accentColor(options.statusAccent);
+        var lines = [];
+        var at = function (x, y, color) {
+            return "{\\pos(" + (left + x) + "," + (top + y) + ")\\bord0\\shad0\\1c&H" + color + "&";
+        };
+        var text = function (x, y, label, color, size) {
+            if (color === void 0) { color = white; }
+            if (size === void 0) { size = 16; }
+            return lines.push(at(x, y, color) + "\\an4\\q2\\fnArial\\b1\\fs" + size + "}" + label);
+        };
+        lines.push(at(0, 0, "211A14") + "\\an7\\p1}" + roundedBox(width, height, 14));
+        text(18, 22, "PWEBM   /   QUEUE", accent);
+        if (rows.length > 7)
+            text(208, 22, (selected ? rows.indexOf(selected) + 1 : "–") + " / " + rows.length, muted, 14);
+        text(320, 22, view ? (view.paused ? "Dispatch paused" : "Dispatch running") : "", muted);
+        var first = Math.max(0, selected ? rows.indexOf(selected) - 6 : 0);
+        rows.slice(first, first + 7).forEach(function (row, i) {
+            var y = 55 + i * 30;
+            if (selected === row)
+                lines.push(at(9, y - 14, "463A2C") + "\\an7\\p1}" + roundedBox(width - 18, 28, 8));
+            text(18, y, "#" + row.id, accent);
+            text(78, y, row.active ? "Encoding" : "Waiting", muted, 14);
+            text(160, y, shortName(row.label));
+        });
+        ranges.forEach(function (range, i) {
+            text(18, height - 49 - 19 * (ranges.length - i), queueText(range), white, 14);
+        });
+        var prompt = confirming && selected
+            ? "Cancel #" + selected.id + "?   Enter to confirm   ·   X to keep"
+            : notice || "Pausing lets the current encode finish";
+        text(18, height - 46, busy ? "Updating…" : prompt, accent, 15);
+        text(18, height - 20, confirming ? "Esc  Close without cancelling"
+            : "↑ ↓  Select   Enter  Prioritize   P  Pause / resume   X  Cancel   Esc  Close", muted, 14);
+        panel.data = lines.join("\n");
+        panel.update();
+    }
+    function close() {
+        manager = undefined;
+        if (!busy) {
+            clearTimeout(timer);
+            if (pending !== undefined)
+                mp.abort_async_command(pending);
+        }
+        Object.keys(keys).forEach(function (key) { return mp.remove_key_binding("queue-" + key); });
+        panel.remove();
+        panelBounds = undefined;
+        if (options.showEncodingStatus && lastStatus)
+            drawStatus(lastStatus);
+        else
+            redrawFeedback === null || redrawFeedback === void 0 ? void 0 : redrawFeedback();
+    }
+    function refresh(command) {
+        clearTimeout(timer);
+        var args = [options.executable, "--mpv-queue"];
+        if (command)
+            args.push(command);
+        var timeout = setTimeout(function () { return mp.abort_async_command(id); }, 5000);
+        timer = timeout;
+        var id = mp.command_native_async({
+            name: "subprocess",
+            args: args,
+            playback_only: false, capture_stdout: true, capture_stderr: true,
+        }, function (ok, result) {
+            clearTimeout(timeout);
+            if ((manager === null || manager === void 0 ? void 0 : manager.close) !== close || pending !== id)
+                return;
+            pending = undefined;
+            busy = false;
+            var previous = view;
+            var reply = result;
+            view = ok && (reply === null || reply === void 0 ? void 0 : reply.status) === 0 ? readQueue(reply.stdout) : undefined;
+            notice = view ? (view.requests.length ? "" : "Queue empty")
+                : command ? "Action unconfirmed · Check queue before retrying"
+                    : /^No current main instance running\s*$/.test((reply === null || reply === void 0 ? void 0 : reply.stderr) || "")
+                        ? "No running queue" : "Queue unavailable · Check pwebm version";
+            if (firstSnapshot)
+                selected = view === null || view === void 0 ? void 0 : view.requests[0];
+            else {
+                var old_1 = selected;
+                selected = old_1 && (previous === null || previous === void 0 ? void 0 : previous.session) === (view === null || view === void 0 ? void 0 : view.session)
+                    ? view === null || view === void 0 ? void 0 : view.requests.filter(function (row) { return row.id === old_1.id && row.active === old_1.active; })[0]
+                    : undefined;
+                if (view && !selected && view.requests.length)
+                    notice = "Queue changed · Select a request";
+            }
+            if (view)
+                firstSnapshot = false;
+            if (!selected)
+                confirming = false;
+            draw();
+            timer = setTimeout(function () { return refresh(); }, 1000);
+        });
+        pending = id;
+    }
+    hideStatus();
+    manager = { close: close, draw: draw };
+    Object.keys(keys).forEach(function (key) { return mp.add_forced_key_binding(key, "queue-" + key, keys[key]); });
+    draw();
+    refresh();
+}
 var _a;
 var cropboxIsSet = function (box) {
     return typeof box.h === "number" && typeof box.w === "number";
@@ -585,6 +781,7 @@ var statusCheckerId;
 var lastStatus;
 var pending;
 var resizeOverlays = function () {
+    manager === null || manager === void 0 ? void 0 : manager.draw();
     if (lastStatus)
         drawStatus(lastStatus);
     // Even if the panel is already at its minimum canvas, feedback can resize.
@@ -684,6 +881,7 @@ var options = {
     burnSubsKeybinding: "ctrl+v",
     showEncodingStatusKeybinding: "ctrl+s",
     statusDetailsKeybinding: "ctrl+shift+s",
+    queueKeybinding: "",
 };
 mp.options.read_options(options, "pwebm-helper");
 (_a = mp.register_script_message) === null || _a === void 0 ? void 0 : _a.call(mp, "pwebm-status", receiveStatus);
@@ -718,4 +916,10 @@ mp.add_key_binding(options.keybinding1, "pwebm-encode1", function () {
 });
 mp.add_key_binding(options.keybinding2, "pwebm-encode2", function () {
     return encode(options.params2);
+});
+mp.add_key_binding(options.queueKeybinding || undefined, "queue", function () {
+    if (manager)
+        manager.close();
+    else
+        openManager();
 });

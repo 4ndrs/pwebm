@@ -110,6 +110,7 @@ let lastStatus: ParsedStatus | undefined;
 let pending: unknown;
 
 const resizeOverlays = () => {
+  manager?.draw();
   if (lastStatus) drawStatus(lastStatus);
   // Even if the panel is already at its minimum canvas, feedback can resize.
   redrawFeedback?.();
@@ -207,6 +208,7 @@ const options = {
   burnSubsKeybinding: "ctrl+v",
   showEncodingStatusKeybinding: "ctrl+s",
   statusDetailsKeybinding: "ctrl+shift+s",
+  queueKeybinding: "",
 };
 
 mp.options.read_options(options, "pwebm-helper");
@@ -257,3 +259,8 @@ mp.add_key_binding(options.keybinding1, "pwebm-encode1", () =>
 mp.add_key_binding(options.keybinding2, "pwebm-encode2", () =>
   encode(options.params2),
 );
+
+mp.add_key_binding(options.queueKeybinding || undefined, "queue", () => {
+  if (manager) manager.close();
+  else openManager();
+});

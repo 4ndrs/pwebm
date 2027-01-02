@@ -40,6 +40,7 @@ _arguments \
     '(-)-kill[Stop the active encode and discard all waiting requests]' \
     '(-)-status[Print queue status as JSON]' \
     '(-)--mpv-bridge[Print the bundled mpv bridge path]' \
+    '(-)--mpv-queue[Read the live queue for mpv]:: : _message -r "Guarded action JSON from the mpv helper"' \
     '(-)--queue[List active and waiting requests with IDs]' \
     '(-)--pause-queue[Let the active request finish and hold waiting requests]' \
     '(-)--resume-queue[Resume processing waiting requests]' \

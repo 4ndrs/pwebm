@@ -98,7 +98,7 @@ test("late replies cannot stop a new encode or restore a hidden display", () => 
   helper.respond('{"stage":"FIRST-PASS","current":1,"total":1,"tries":1}');
   expect(helper.feedback.at(-1)).toMatch(/Encoding status[\s\S]*}Off$/);
   expect(helper.overlays).toHaveLength(0);
-  expect(helper.cancellations).toEqual([1, 1]);
+  expect(helper.cancellations).toEqual([2, 3]);
 });
 
 test("unchanged status stays visible without redrawing or replacing normal OSD", () => {
@@ -496,4 +496,173 @@ test("an old queue ending just after a shortcut cannot hide the next encode", ()
   helper.message("pwebm-status", "4", "ended");
   expect(helper.overlays.at(-1)).toBe("");
   expect(helper.feedback.at(-1)).toContain("Ended");
+});
+
+const snapshot = {
+  session: "239c0224-fc03-4847-bd91-f867c9fd0c8b", paused: false,
+  requests: [
+    { id: 1, active: true, label: "long.mkv", ranges: [] },
+    { id: 2, active: false, label: "short.webm", ranges: [] },
+  ],
+};
+
+test("queue panel is opt-in and stops fetching when closed", () => {
+  expect(() => loadHelper(script).press("ctrl+g")).toThrow();
+  const helper = loadHelper(script, { queueKeybinding: "ctrl+g" });
+  helper.press("ctrl+g");
+  expect(helper.calls[0].args).toEqual(["pwebm", "--mpv-queue"]);
+  helper.respond(JSON.stringify(snapshot));
+  expect(helper.overlays.at(-1)).toMatch(/long.mkv[\s\S]*short.webm/);
+  helper.advance(2);
+  helper.press("ESC");
+  helper.respond(JSON.stringify(snapshot));
+  helper.advance(10);
+  expect(helper.calls).toHaveLength(2);
+  expect(helper.overlays.at(-1)).toBe("");
+  expect(() => helper.press("ESC")).toThrow();
+});
+
+test("queue navigation targets a waiting ID and dispatch controls leave playback alone", () => {
+  const helper = loadHelper(script, { queueKeybinding: "ctrl+g" });
+  helper.press("ctrl+g");
+  helper.respond(JSON.stringify(snapshot));
+  helper.press("ENTER");
+  expect(helper.calls).toHaveLength(1);
+  helper.press("DOWN");
+  helper.press("ENTER");
+  expect(JSON.parse(helper.calls.at(-1)!.args[2])).toEqual({
+    session: snapshot.session, action: "--prioritize", id: 2, active: false,
+  });
+  helper.respond(JSON.stringify(snapshot));
+  helper.press("p");
+  expect(JSON.parse(helper.calls.at(-1)!.args[2]).action).toBe("--pause-queue");
+  helper.respond(JSON.stringify({ ...snapshot, paused: true }));
+  expect(helper.overlays.at(-1)).toContain("finish");
+  helper.press("p");
+  expect(JSON.parse(helper.calls.at(-1)!.args[2]).action).toBe("--resume-queue");
+});
+
+test("cancel confirmation survives reorder but expires on restart or transition to active", () => {
+  for (const change of [{ ...snapshot, session: crypto.randomUUID() }, {
+    ...snapshot, requests: [{ ...snapshot.requests[1], active: true }],
+  }]) {
+    const helper = loadHelper(script, { queueKeybinding: "ctrl+g" });
+    helper.press("ctrl+g");
+    helper.respond(JSON.stringify(snapshot));
+    helper.press("DOWN");
+    helper.press("x");
+    expect(helper.overlays.at(-1)).toContain("Cancel #2");
+    expect(helper.calls).toHaveLength(1);
+    helper.advance(2);
+    helper.respond(JSON.stringify(change));
+    helper.press("ENTER");
+    expect(helper.calls).toHaveLength(2);
+    helper.press("DOWN");
+    helper.press("x");
+    helper.advance(2);
+    helper.respond(JSON.stringify({ ...change, requests: [...change.requests].reverse() }));
+    helper.press("ENTER");
+    const row = change.requests[0];
+    expect(JSON.parse(helper.calls.at(-1)!.args[2])).toEqual({
+      session: change.session, action: "--cancel", id: row.id, active: row.active,
+    });
+  }
+});
+
+test("an unavailable queue clears confirmation without selecting a replacement", () => {
+  const helper = loadHelper(script, { queueKeybinding: "ctrl+g" });
+  helper.press("ctrl+g");
+  helper.respond(JSON.stringify(snapshot));
+  helper.press("x");
+  helper.advance(2);
+  helper.respond("Usage: pwebm", 1, "Unrecognized argument: --mpv-queue");
+  expect(helper.overlays.at(-1)).toContain("unavailable");
+  helper.advance(2);
+  helper.respond(JSON.stringify({ ...snapshot, paused: true, requests: [snapshot.requests[1]] }));
+  helper.press("ENTER");
+  expect(helper.calls).toHaveLength(3);
+});
+
+test.each([true, false])("confirmed cancellation survives close with pending poll %s", polling => {
+  const helper = loadHelper(script, { queueKeybinding: "ctrl+g" });
+  helper.press("ctrl+g");
+  helper.respond(JSON.stringify(snapshot));
+  if (polling) helper.advance(1);
+  helper.press("x");
+  helper.press("ENTER");
+  helper.press("ESC");
+  expect(helper.calls.filter(call => call.args[2])).toHaveLength(1);
+  expect(helper.cancellations).toEqual(polling ? [2] : []);
+  helper.press("ctrl+g");
+  const loading = helper.overlays.length;
+  if (polling) helper.respond(JSON.stringify(snapshot), 0, "", 2);
+  helper.respond(JSON.stringify(snapshot), 0, "", polling ? 3 : 2);
+  expect(helper.overlays).toHaveLength(loading);
+  helper.press("ESC");
+  helper.advance(10);
+  expect(helper.calls).toHaveLength(polling ? 4 : 3);
+  expect(helper.overlays.at(-1)).toBe("");
+});
+
+test("selected filename and full range distinguish similar clips through confirmation", () => {
+  const helper = loadHelper(script, { queueKeybinding: "ctrl+g" });
+  helper.press("ctrl+g");
+  const starts = ["00:01:02.268", "00:01:05.001"];
+  const requests = snapshot.requests.map((row, i) => ({
+    ...row, label: "episode.mkv", ranges: [starts[i] + " – 00:01:10.310"],
+  }));
+  helper.respond(JSON.stringify({ ...snapshot, requests }));
+  expect(helper.overlays.at(-1)).toContain(requests[0].ranges[0]);
+  helper.press("DOWN");
+  helper.press("x");
+  expect(helper.overlays.at(-1)).toContain("episode.mkv");
+  expect(helper.overlays.at(-1)).toContain(requests[1].ranges[0]);
+});
+
+test("queue rows bound wide text, preserve emoji and neutralize ASS tags", () => {
+  const helper = loadHelper(script, { queueKeybinding: "ctrl+g" });
+  helper.press("ctrl+g");
+  const labels = ["123456789🎥" + "a".repeat(40), "{\\i1}\\N" + "映".repeat(27)];
+  helper.respond(JSON.stringify({ ...snapshot, requests: snapshot.requests.map((row, i) => ({
+    ...row, label: labels[i],
+  })) }));
+  const panel = helper.overlays.at(-1)!;
+  expect(panel).toContain("123456789🎥");
+  expect(panel).not.toContain("映".repeat(20));
+  expect(panel).not.toContain("{\\i1}");
+  expect(panel).not.toContain("\\N");
+});
+
+test("queue takes foreground, keeps monitoring and restores only enabled progress", () => {
+  const helper = loadHelper(script, { queueKeybinding: "ctrl+g", showEncodingStatus: true, feedbackMotion: false });
+  const progress = (current: number) => JSON.stringify({ stage: "SINGLE-PASS", current, total: 7 });
+  helper.resize(640, 360);
+  helper.tick(progress(1));
+  expect(helper.area).toBeDefined();
+  helper.poll();
+  helper.press("ctrl+g");
+  expect(helper.area).toBeUndefined();
+  const requests = Array.from({ length: 7 }, (_, i) => ({ ...snapshot.requests[1], id: i + 1 }));
+  helper.respond(JSON.stringify({ ...snapshot, requests }), 0, "", 3);
+  helper.respond(progress(2), 0, "", 2);
+  helper.press("ctrl+v");
+  helper.resize(600, 340);
+  expect(helper.overlays.at(-1)).toContain("QUEUE");
+  expect(helper.area).toBeUndefined();
+  expect(helper.feedback.at(-1)).toContain("Burn subtitles");
+  const managerTop = Number(helper.overlays.at(-1)!.match(/pos\(\d+,(\d+)/)![1]);
+  expect(managerTop / helper.overlaySize![1]).toBeGreaterThanOrEqual(100 / helper.feedbackSize![1]);
+  helper.press("ESC");
+  expect(helper.overlays.at(-1)).toContain("2 / 7");
+  expect(helper.area).toBeDefined();
+  helper.press("ctrl+g");
+  helper.poll();
+  helper.press("ctrl+s");
+  expect(helper.cancellations).toEqual([5]);
+  helper.respond(progress(3), 0, "", 5);
+  helper.respond(JSON.stringify(snapshot), 0, "", 4);
+  expect(helper.overlays.at(-1)).toContain("long.mkv");
+  helper.press("ESC");
+  expect(helper.area).toBeUndefined();
+  expect(helper.overlays.at(-1)).toBe("");
 });

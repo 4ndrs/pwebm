@@ -59,6 +59,11 @@ const startListener = () => {
             subscriptions.set(socket, stop);
             break;
           }
+          case "live-queue":
+            socket.end(JSON.stringify(data && !await queue.applyLiveAction(data)
+              ? { type: "live-queue", success: false }
+              : { type: "live-queue", success: true, data: queue.liveQueue() }));
+            break;
           case "queue":
             socket.end(JSON.stringify({
               type: "queue",

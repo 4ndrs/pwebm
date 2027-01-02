@@ -41,6 +41,7 @@ const overlayCanvas = (size: mp.OSDSize | undefined, minWidth: number, minHeight
 let panelBounds: { left: number; right: number; top: number; bottom: number } | undefined;
 
 const drawStatus = (status: ParsedStatus) => {
+  if (manager) return;
   const size = mp.get_osd_size();
   const width = 270;
   const active = status.stage !== "IDLE";

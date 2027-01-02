@@ -56,6 +56,31 @@ pwebm uses its [configured output directory](../README.md#usage). Create it
 before encoding. The default is `~/Movies/pwebm` on macOS and `~/Videos/pwebm`
 on Linux. If a clip is missing, check the [pwebm log](../README.md#logging).
 
+## Manage the live queue
+
+Set `queueKeybinding=ctrl+g` in `script-opts/pwebm-helper.conf` and restart
+mpv. Press **Ctrl+G** to open or close the queue independently of progress.
+The helper refreshes the list about once a second while open. It hides the
+progress panel and its drag area but keeps monitoring if enabled. **Ctrl+S**
+still toggles monitoring. Closing the queue restores the latest progress
+only if monitoring is on. Shortcut feedback appears above the queue.
+
+- Use **Up** and **Down** to highlight a request by ID, name and clip range.
+  Long filenames are shortened. The selected clip’s full time range stays
+  visible during confirmation. Press **Enter** on a waiting request to put it next.
+- **P** pauses dispatch or resumes it. The current encode finishes even
+  when dispatch is paused. Playback continues.
+- Press **X** on the selected request, then **Enter** to confirm cancellation.
+  Press **X** again to keep it. Cancelling an active direct output such as
+  an MKV can leave an incomplete file.
+- **Esc** closes the panel and restores the normal keys. Closing after
+  confirmation leaves the submitted action running.
+
+A restart or a change from waiting to encoding clears the selection and
+any pending confirmation. Select again with an arrow. If the panel reports
+that the queue is unavailable, check that the helper, CLI and running queue
+all support live controls. Let an older queue finish before trying again.
+
 ## Queue overlay
 
 The draggable panel requires the helper bundled with pwebm 1.4.0 or later.
@@ -146,6 +171,7 @@ params1=--size-limit 6 --extra-params -c:a libopus -b:a 128k
 | `showEncodingStatusKeybinding` | `ctrl+s` | Toggle monitoring. |
 | `feedbackMotion` | `yes` | Animate temporary messages. Set to `no` to show and hide them instantly. |
 | `statusDetails` | `no` | Start in detailed mode when monitoring. |
+| `queueKeybinding` | Unbound | Open or close live queue controls, e.g. `ctrl+g`. |
 | `statusDetailsKeybinding` | `ctrl+shift+s` | Switch views. |
 | `statusPosition` | `top-right` | Start in `top-left`, `top-right`, `bottom-left` or `bottom-right`. |
 | `statusDraggable` | `yes` | Set to `no` to leave all mouse input to mpv. |

@@ -29,16 +29,28 @@ export function loadHelper(
   let resize: (() => void) | undefined;
   let scale: ((name: string, value: number | undefined) => void) | undefined;
   let feedbackSize: number[] | undefined;
+  let overlaySize: number[] | undefined;
   const timers = new Map<number, { due: number; callback: () => void }>();
   let nextTimer = 1;
   let now = 0;
   let timer: (() => void) | undefined;
   type Response = { status: number; stdout: string; stderr: string };
   const cancellations: unknown[] = [];
-  let reply: ((ok: boolean, value?: Response) => void) | undefined;
+  type Reply = (ok: boolean, value?: Response) => void;
+  let nextCommand = 1;
+  const replies = new Map<number, { channel: string; callback: Reply }>();
   const ipc: string[][] = [];
   const handlers = new Map<string, (...args: string[]) => void>();
+  const forced = new Map<string, string>();
   const mp = {
+    add_forced_key_binding(key: string, name: string, press: () => void) {
+      forced.set(name, key);
+      keys.set(key, press);
+    },
+    remove_key_binding(name: string) {
+      keys.delete(forced.get(name)!);
+      forced.delete(name);
+    },
     register_script_message: bridge ? (key: string, handler: (...args: string[]) => void) => handlers.set(key, handler) : undefined,
     get_time: () => now,
     get_osd_size: () => size,
@@ -77,6 +89,7 @@ export function loadHelper(
         update() {
           history ??= this.data.includes("PWEBM") ? overlays : feedback;
           if (history === feedback) feedbackSize = [this.res_x, this.res_y];
+          else overlaySize = [this.res_x, this.res_y];
           history.push(this.data);
         },
         remove() { history?.push(""); },
@@ -116,11 +129,17 @@ export function loadHelper(
     abort_async_command(id: unknown) {
       cancellations.push(id);
     },
-    command_native_async(command: typeof calls[number], callback: NonNullable<typeof reply>) {
-      assert.equal(reply, undefined, "overlapping status requests");
+    command_native_async(command: typeof calls[number], callback: Reply) {
+      const channel = command.args[1] === "--mpv-queue" && command.args[2] ? "action" : command.args[1];
+      if (channel !== "action") {
+        for (const [id, request] of replies) {
+          if (!cancellations.includes(id)) assert.notEqual(request.channel, channel, "overlapping polls");
+        }
+      }
       calls.push({ ...command, args: [...command.args] });
-      reply = callback;
-      return 1;
+      const id = nextCommand++;
+      replies.set(id, { channel, callback });
+      return id;
     },
     osd_message(message: string) {
       messages.push(message.replace(/\{[^}]*\}/g, ""));
@@ -150,6 +169,7 @@ export function loadHelper(
     get pendingTimers() { return timers.size; },
     get area() { return enabled ? area : undefined; },
     get feedbackSize() { return feedbackSize; },
+    get overlaySize() { return overlaySize; },
     displayScale(value?: number) { scale?.("display-hidpi-scale", value); },
     move(x: number, y: number) {
       mouse = { x, y };
@@ -172,10 +192,11 @@ export function loadHelper(
       }
     },
     poll() { timer?.(); },
-    respond(stdout: string, status = 0, stderr = "") {
-      const callback = reply;
-      reply = undefined;
-      callback?.(true, { stdout, status, stderr });
+    respond(stdout: string, status = 0, stderr = "", id = replies.keys().next().value) {
+      if (id === undefined) return;
+      const request = replies.get(id);
+      replies.delete(id);
+      request?.callback(true, { stdout, status, stderr });
     },
     tick(stdout: string, status = 0, stderr = "") {
       timer?.();
