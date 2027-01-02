@@ -119,25 +119,38 @@ test("unchanged status stays visible without redrawing or replacing normal OSD",
   expect(helper.calls).toHaveLength(2);
 });
 
-test("details show how many requests are waiting without polling again", () => {
-  const helper = loadHelper(script, { showEncodingStatus: true });
+test("details use the active request’s snapshot and restore current compact progress", () => {
+  const helper = loadHelper(script, { showEncodingStatus: true, feedbackMotion: false });
   helper.tick('{"stage":"FIRST-PASS","current":2,"total":5,"tries":2}');
   helper.press("ctrl+shift+s");
+  expect(helper.calls.at(-1)!.args[1]).toBe("--mpv-queue");
+  helper.respond(JSON.stringify({ ...snapshot, progress: {
+    stage: "SECOND-PASS", current: 1, total: 2, tries: 2, percentage: 67,
+  }}));
   const detailed = helper.overlays.at(-1)!;
-  expect(detailed).toContain("3 queued");
-  expect(detailed).toContain("Attempt 2");
-  expect(detailed).not.toContain("%");
+  for (const text of ["long.mkv", "Pass 2 of 2", "Attempt 2", "67%", "1 waiting", "NEXT",
+    "Pause queue", "Encode next", "Cancel"]) expect(detailed).toContain(text);
+  helper.tick('{"stage":"SINGLE-PASS","current":2,"total":2,"percentage":99}');
+  expect(helper.overlays.at(-1)).toBe(detailed);
+  helper.advance(1);
+  helper.respond(JSON.stringify({ ...snapshot, session: crypto.randomUUID(), progress: {
+    stage: "FIRST-PASS", current: 1, total: 2, tries: 1, percentage: 78,
+  }}));
+  expect(helper.overlays.at(-1)).not.toContain("%");
   helper.press("ctrl+shift+s");
-  expect(helper.overlays.at(-1)).toBe(helper.overlays[0]);
-  expect(helper.calls).toHaveLength(1);
+  expect(helper.overlays.at(-1)).toContain("99%");
+  expect(() => helper.press("DOWN")).toThrow();
 });
 
-test("detailed mode works on startup and distinguishes zero from unknown", () => {
+test("detailed mode starts on live status and distinguishes zero from unknown", () => {
   const helper = loadHelper(script, { showEncodingStatus: true, statusDetails: true });
   helper.tick('{"stage":"SINGLE-PASS","current":1,"total":1,"percentage":0}');
+  helper.respond(JSON.stringify({ ...snapshot, progress: {
+    stage: "SINGLE-PASS", current: 1, total: 2, percentage: 0,
+  }}));
   expect(helper.overlays.at(-1)).toContain("0%");
-  expect(helper.overlays.at(-1)).toContain("0 queued");
-  helper.tick('{"stage":"SINGLE-PASS","current":1,"total":1}');
+  helper.advance(1);
+  helper.respond(JSON.stringify(snapshot));
   expect(helper.overlays.at(-1)).not.toContain("%");
 });
 
@@ -214,8 +227,9 @@ test("releasing near an edge settles just that axis and tracks window size", () 
   helper.advance(0.2);
   expect(helper.area).toEqual([1980, 1236, 2520, 1400]);
   helper.press("ctrl+shift+s");
-  expect(helper.area).toEqual([1980, 1180, 2520, 1400]);
-  expect(helper.calls).toHaveLength(1);
+  helper.advance(.3);
+  expect(helper.area).toEqual([1568, 918, 2520, 1400]);
+  expect(helper.calls).toHaveLength(2);
 });
 
 test("hiding the panel during a snap or drag releases the mouse and stops redraws", () => {
@@ -272,7 +286,8 @@ test("an absent queue at startup is quiet, a failed query is unavailable", () =>
   expect(helper.feedback.at(-1)).toContain("Unavailable");
   expect(helper.area).toBeUndefined();
   helper.press("ctrl+shift+s");
-  expect(helper.feedback.at(-1)).toContain("Detailed");
+  helper.respond("", 1, "No current main instance running\n");
+  expect(helper.overlays.at(-1)).toContain("No running queue");
 });
 
 test("a stale failure cannot replace a newer shortcut while monitoring resumes", () => {
@@ -447,7 +462,7 @@ test("a short window still fits the capsule on the free side of the panel", () =
     expect(top >= panelBottom || bottom <= panelTop).toBe(true);
     helper.resize(1280, 720);
     expect(helper.feedbackSize).toEqual([1280, 720]);
-    expect(helper.area![2] - helper.area![0]).toBe(270);
+    expect(helper.area![2] - helper.area![0]).toBe(476);
   }
 });
 
@@ -499,6 +514,7 @@ test("an old queue ending just after a shortcut cannot hide the next encode", ()
 });
 
 const snapshot = {
+  progress: { stage: "FIRST-PASS", current: 1, total: 2, tries: 1 },
   session: "239c0224-fc03-4847-bd91-f867c9fd0c8b", paused: false,
   requests: [
     { id: 1, active: true, label: "long.mkv", ranges: [] },
@@ -641,28 +657,317 @@ test("queue takes foreground, keeps monitoring and restores only enabled progres
   expect(helper.area).toBeDefined();
   helper.poll();
   helper.press("ctrl+g");
-  expect(helper.area).toBeUndefined();
+  expect(helper.area).toBeDefined();
   const requests = Array.from({ length: 7 }, (_, i) => ({ ...snapshot.requests[1], id: i + 1 }));
   helper.respond(JSON.stringify({ ...snapshot, requests }), 0, "", 3);
   helper.respond(progress(2), 0, "", 2);
   helper.press("ctrl+v");
   helper.resize(600, 340);
-  expect(helper.overlays.at(-1)).toContain("QUEUE");
-  expect(helper.area).toBeUndefined();
+  expect(helper.overlays.at(-1)).toContain("7 waiting");
+  expect(helper.area).toBeDefined();
   expect(helper.feedback.at(-1)).toContain("Burn subtitles");
-  const managerTop = Number(helper.overlays.at(-1)!.match(/pos\(\d+,(\d+)/)![1]);
-  expect(managerTop / helper.overlaySize![1]).toBeGreaterThanOrEqual(100 / helper.feedbackSize![1]);
+  expect(helper.feedback.at(-1)).toContain("\\clip(");
   helper.press("ESC");
   expect(helper.overlays.at(-1)).toContain("2 / 7");
   expect(helper.area).toBeDefined();
   helper.press("ctrl+g");
   helper.poll();
   helper.press("ctrl+s");
-  expect(helper.cancellations).toEqual([5]);
+  expect(helper.cancellations).toEqual([4, 5]);
   helper.respond(progress(3), 0, "", 5);
   helper.respond(JSON.stringify(snapshot), 0, "", 4);
-  expect(helper.overlays.at(-1)).toContain("long.mkv");
-  helper.press("ESC");
+  expect(() => helper.press("ESC")).toThrow();
   expect(helper.area).toBeUndefined();
   expect(helper.overlays.at(-1)).toBe("");
+});
+
+test("pointer expands, selects, prioritizes, pauses and safely confirms cancellation", () => {
+  const h = loadHelper(script, { showEncodingStatus: true, feedbackMotion: false });
+  h.tick('{"stage":"FIRST-PASS","current":1,"total":3,"tries":1}');
+  function click(x: number, y: number) {
+    h.move(h.area![0] + x, y < 0 ? h.area![3] + y : h.area![1] + y);
+    h.button("down"); h.button("up");
+  }
+  click(240, 20);
+  expect(h.calls.at(-1)!.args[1]).toBe("--mpv-queue");
+  const third = { id: 3, active: false, label: "green.webm", ranges: [] };
+  const three = { ...snapshot, requests: [...snapshot.requests, third] };
+  h.respond(JSON.stringify(three));
+  click(116, 203);
+  expect(h.overlays.at(-1)).toContain("Selected #3");
+  const selected = h.overlays.at(-1);
+  h.move(h.area![0] + 230, h.area![3] - 33);
+  expect(h.overlays.at(-1)).not.toBe(selected);
+  click(230, -33);
+  expect(JSON.parse(h.calls.at(-1)!.args[2])).toMatchObject({ action: "--prioritize", id: 3 });
+  h.respond(JSON.stringify(three));
+  click(70, -33);
+  expect(JSON.parse(h.calls.at(-1)!.args[2]).action).toBe("--pause-queue");
+  h.respond(JSON.stringify({ ...three, paused: true }));
+  click(401, -33); click(401, -33);
+  expect(h.calls).toHaveLength(4);
+  expect(h.overlays.at(-1)).toContain("Cancel #3");
+  click(65, -33);
+  expect(h.overlays.at(-1)).not.toContain("Cancel #3");
+  click(401, -33);
+  h.advance(.6);
+  click(395, -33);
+  expect(JSON.parse(h.calls.at(-1)!.args[2])).toMatchObject({ action: "--cancel", id: 3 });
+  click(445, 20);
+  expect(h.area![2] - h.area![0]).toBe(270);
+});
+
+test("panel springs settle without extra reads and hiding stops motion", () => {
+  const h = loadHelper(script, { showEncodingStatus: true });
+  h.tick('{"stage":"IDLE"}');
+  h.press("ctrl+shift+s");
+  h.respond(JSON.stringify(snapshot));
+  const width = () => h.area![2] - h.area![0];
+  expect(width()).toBeLessThan(476);
+  h.advance(.35);
+  expect(width()).toBe(476);
+  expect(h.calls).toHaveLength(2);
+  h.press("ESC");
+  expect(width()).toBeGreaterThan(270);
+  h.press("ctrl+s");
+  const frames = h.overlays.length;
+  h.advance(3);
+  expect(h.overlays).toHaveLength(frames);
+  expect(h.pendingTimers).toBe(0);
+});
+
+test("detailed header drags, stale buttons cannot target a restarted queue", () => {
+  const h = loadHelper(script, { feedbackMotion: false });
+  h.press("ctrl+shift+s");
+  h.respond(JSON.stringify(snapshot));
+  const [left, top] = h.area!;
+  h.move(left + 65, top + 20); h.button("down"); h.move(165, 120); h.button("up");
+  expect(h.area!.slice(0, 2)).toEqual([100, 100]);
+  h.move(165, h.area![3] - 33); h.button("down");
+  h.advance(1);
+  h.respond(JSON.stringify({ ...snapshot, session: crypto.randomUUID() }));
+  h.button("up");
+  expect(h.calls).toHaveLength(2);
+  h.press("ESC");
+  expect(h.area).toBeUndefined();
+});
+
+test("waiting pages work in both directions while the active job stays pinned", () => {
+  const h = loadHelper(script, { feedbackMotion: false });
+  h.press("ctrl+shift+s");
+  const requests = Array.from({ length: 8 }, (_, i) => ({
+    ...snapshot.requests[1], id: i + 2, label: "waiting-" + i,
+  }));
+  h.respond(JSON.stringify({ ...snapshot, requests: [snapshot.requests[0], ...requests] }));
+  const page = (x: number) => {
+    h.move(h.area![0] + x, h.area![1] + 20);
+    h.button("down"); h.button("up");
+    expect(h.overlays.at(-1)).toContain("long.mkv");
+  };
+  page(260);
+  expect(h.overlays.at(-1)).toContain("waiting-5");
+  page(260);
+  expect(h.overlays.at(-1)).toContain("waiting-7");
+  page(225);
+  page(225);
+  expect(h.overlays.at(-1)).toContain("waiting-0");
+  expect(h.calls).toHaveLength(1);
+});
+
+test("fixed details advertise keyboard controls and release bindings on hide", () => {
+  const h = loadHelper(script, { statusDraggable: false, statusDetailsKeybinding: "alt+d" });
+  h.press("alt+d");
+  h.respond(JSON.stringify(snapshot));
+  expect(h.area).toBeUndefined();
+  for (const hint of ["↑", "↓", "Enter", "P ", "X ", "Esc"]) expect(h.overlays.at(-1)).toContain(hint);
+  h.press("ctrl+s");
+  expect(() => h.press("DOWN")).toThrow();
+  h.advance(5);
+  expect(h.calls).toHaveLength(1);
+});
+
+test("an ended monitored queue releases details and never reopens on a late callback", () => {
+  const h = loadHelper(script, { showEncodingStatus: true, statusDetails: true, feedbackMotion: false });
+  h.tick('{"stage":"FIRST-PASS","current":1,"total":2,"tries":1}');
+  h.respond(JSON.stringify(snapshot));
+  h.advance(1);
+  h.poll();
+  h.respond("", 1, "No current main instance running\n", 4);
+  h.respond("", 1, "No current main instance running\n", 3);
+  h.advance(3);
+  expect(h.area).toBeUndefined();
+  expect(() => h.press("DOWN")).toThrow();
+  expect(h.calls).toHaveLength(4);
+  expect(h.pendingTimers).toBe(0);
+});
+
+test("older CLI keeps read-only progress without claiming queue actions", () => {
+  const h = loadHelper(script, { showEncodingStatus: true, statusDetails: true, feedbackMotion: false });
+  h.tick('{"stage":"FIRST-PASS","current":1,"total":3,"tries":2}');
+  h.respond("", 1, "Unrecognized argument: --mpv-queue");
+  expect(h.overlays.at(-1)).toContain("2 queued");
+  expect(h.overlays.at(-1)).toContain("Attempt 2");
+  expect(() => h.press("p")).toThrow();
+  h.tick('{"stage":"SECOND-PASS","current":1,"total":3,"tries":2,"percentage":36}');
+  expect(h.overlays.at(-1)).toContain("36%");
+  h.press("ESC");
+  expect(h.overlays.at(-1)).toContain("36%");
+});
+
+test("the NEXT badge has a separate column from wide filenames and clip times", () => {
+  const h = loadHelper(script, { feedbackMotion: false });
+  h.press("ctrl+shift+s");
+  const row = { ...snapshot.requests[1], label: "夜景映像長時間試験記録東京京都横浜千葉大阪編最終版.webm",
+    ranges: ["00:01:02.268 – 00:01:10.310"] };
+  h.respond(JSON.stringify({ ...snapshot, requests: [snapshot.requests[0], row] }));
+  const lines = h.overlays.at(-1)!.split("\n");
+  const name = lines.find(line => line.includes("夜景"))!;
+  expect(name).toContain("\\clip(");
+  expect(lines.find(line => line.endsWith("NEXT"))).toBeDefined();
+  h.press("DOWN");
+  h.press("x");
+  expect(h.overlays.at(-1)).toContain(row.ranges[0]);
+});
+
+test("expansion still moves on constrained canvases and settles within bounds", () => {
+  for (const [width, height] of [[640, 360], [360, 480]]) {
+    const h = loadHelper(script);
+    h.resize(width, height);
+    h.press("ctrl+shift+s");
+    h.respond(JSON.stringify({ ...snapshot, requests: [
+      ...snapshot.requests, { ...snapshot.requests[1], id: 3 }, { ...snapshot.requests[1], id: 4 },
+    ] }));
+    const opening = h.area![2] - h.area![0];
+    h.advance(.35);
+    expect(h.area![2] - h.area![0]).toBeGreaterThan(opening);
+    expect(h.area![2]).toBeLessThan(width);
+    expect(h.area![3]).toBeLessThan(height);
+    expect(h.calls).toHaveLength(1);
+  }
+});
+
+for (const bridge of [true, false]) {
+  test.each(["late snapshot", "unsupported CLI", "absent queue"])(
+    (bridge ? "bridge" : "poll") + " end releases details before the first live snapshot (%s)", order => {
+      const h = loadHelper(script, { showEncodingStatus: true, statusDetails: true }, undefined, undefined, bridge);
+      const status = JSON.stringify(snapshot.progress);
+      if (bridge) {
+        h.respond("/tmp/pwebm-bridge.run");
+        h.message("pwebm-status", "1", "snapshot", status);
+      } else h.tick(status);
+      expect(h.area).toBeDefined();
+      if (order !== "late snapshot") {
+        h.respond("", 1, order === "unsupported CLI" ? "Unrecognized argument: --mpv-queue" :
+          "No current main instance running\n");
+      }
+      if (bridge) h.message("pwebm-status", "1", "ended");
+      else {
+        h.poll();
+        h.respond("", 1, "No current main instance running\n", 3);
+      }
+      expect(h.area).toBeUndefined();
+      expect(() => h.press("ESC")).toThrow();
+      if (order === "late snapshot") h.respond(JSON.stringify(snapshot), 0, "", 2);
+      h.advance(5);
+      expect(h.overlays.at(-1)).toBe("");
+      expect(h.pendingTimers).toBe(0);
+      expect(h.calls).toHaveLength(bridge ? 2 : 3);
+    },
+  );
+}
+
+test("a stale monitor ending cannot close a newer live session", () => {
+  const h = loadHelper(script, { showEncodingStatus: true, statusDetails: true });
+  h.tick(JSON.stringify(snapshot.progress));
+  h.respond(JSON.stringify(snapshot));
+  h.poll();
+  h.advance(1);
+  h.respond(JSON.stringify({ ...snapshot, session: crypto.randomUUID() }), 0, "", 4);
+  h.respond("", 1, "No current main instance running\n", 3);
+  h.press("DOWN");
+  expect(h.overlays.at(-1)).toContain("Selected #1");
+  h.press("ESC");
+  expect(h.area).toBeUndefined();
+});
+
+test("independently opened details survive an empty startup status check", () => {
+  const h = loadHelper(script, { showEncodingStatus: true });
+  h.poll();
+  h.press("ctrl+shift+s");
+  h.respond("", 1, "No current main instance running\n", 1);
+  h.respond(JSON.stringify(snapshot), 0, "", 2);
+  expect(h.overlays.at(-1)).toContain("long.mkv");
+});
+
+test("a legacy queue without synchronized progress stays read-only and follows the monitor", () => {
+  const h = loadHelper(script, { showEncodingStatus: true, statusDetails: true });
+  const status = { stage: "SINGLE-PASS", current: 1, total: 2, percentage: 93 };
+  h.tick(JSON.stringify(status));
+  const legacy = { session: snapshot.session, paused: false, requests: snapshot.requests };
+  h.respond(JSON.stringify(legacy));
+  expect(h.overlays.at(-1)).toContain("93%");
+  expect(h.overlays.at(-1)).not.toContain("long.mkv");
+  expect(h.overlays.at(-1)).not.toContain("Cancel");
+  expect(() => h.press("x")).toThrow();
+  h.tick(JSON.stringify({ ...status, percentage: 98 }));
+  expect(h.overlays.at(-1)).toContain("98%");
+  h.tick("", 1, "No current main instance running\n");
+  expect(h.area).toBeUndefined();
+});
+
+test("confirmation requires a fresh press after the delay even across refresh and rearming", () => {
+  const h = loadHelper(script, { feedbackMotion: false });
+  h.press("ctrl+shift+s");
+  h.respond(JSON.stringify(snapshot));
+  h.move(h.area![0] + 401, h.area![3] - 33);
+  h.button("down"); h.button("up");
+  h.advance(.35);
+  h.button("down");
+  h.advance(.16);
+  h.button("up");
+  expect(h.calls).toHaveLength(1);
+  h.press("x"); h.press("x");
+  h.advance(.35);
+  h.button("down");
+  h.advance(.16);
+  h.respond(JSON.stringify(snapshot));
+  h.button("up");
+  expect(h.calls).toHaveLength(2);
+  h.button("down");
+  h.press("x"); h.press("x");
+  h.advance(.6);
+  h.button("up");
+  expect(h.calls).toHaveLength(2);
+  h.button("down"); h.button("up");
+  expect(h.calls).toHaveLength(3);
+  expect(JSON.parse(h.calls[2].args[2])).toMatchObject({ action: "--cancel", id: 1 });
+});
+
+test.each([47, 65])("compact body drags at y=%i while only the expanded header drags", y => {
+  const h = loadHelper(script, { showEncodingStatus: true, feedbackMotion: false });
+  h.tick('{"stage":"SINGLE-PASS","current":1,"total":2,"percentage":68}');
+  h.move(h.area![0] + 35, h.area![1] + y);
+  h.button("down"); h.move(335, 100 + y); h.button("up");
+  expect(h.area!.slice(0, 2)).toEqual([300, 100]);
+  h.press("ctrl+shift+s");
+  h.respond(JSON.stringify(snapshot));
+  const area = h.area!;
+  h.move(area[0] + 35, area[1] + y);
+  h.button("down"); h.move(500, 300); h.button("up");
+  expect(h.area).toEqual(area);
+});
+
+test("monitor shutdown neither aborts nor retries a confirmed action", () => {
+  const h = loadHelper(script, { showEncodingStatus: true, statusDetails: true });
+  h.tick(JSON.stringify(snapshot.progress));
+  h.respond(JSON.stringify(snapshot));
+  h.press("x"); h.press("ENTER");
+  h.poll();
+  h.respond("", 1, "No current main instance running\n", 4);
+  expect(h.cancellations).not.toContain(3);
+  h.respond("", 1, "No current main instance running\n", 3);
+  h.advance(6);
+  expect(h.calls.filter(call => call.args[2])).toHaveLength(1);
+  expect(h.area).toBeUndefined();
+  expect(h.pendingTimers).toBe(0);
 });

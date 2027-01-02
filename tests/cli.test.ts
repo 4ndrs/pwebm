@@ -779,6 +779,7 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
       expect(result.status, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual({
         session: expect.any(String), paused: false,
+        progress: { stage: "FIRST-PASS", current: 1, total: 2, tries: 1 },
         requests: [
           { id: 1, active: true, label: "active.webm", ranges: ["0 – 1"] },
           { id: 2, active: false, label: "never.webm", ranges: [] },

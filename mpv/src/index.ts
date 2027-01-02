@@ -135,13 +135,14 @@ const registerStatusChecker = () => {
   else fallbackToPolling();
 };
 
-const unregisterStatusChecker = () => {
+const unregisterStatusChecker = (ended = false) => {
   stopBridge();
   clearInterval(statusCheckerId);
   statusCheckerId = undefined;
   if (pending !== undefined) mp.abort_async_command(pending);
-  hideStatus();
   lastStatus = undefined;
+  if (ended) manager?.monitorEnded();
+  hideStatus();
 };
 
 const pollStatus = () => {
@@ -175,7 +176,7 @@ const pollStatus = () => {
         const absent = ok && process?.status === 1 &&
           /^No current main instance running\s*$/.test(process.stderr);
         const monitored = !!lastStatus;
-        unregisterStatusChecker();
+        unregisterStatusChecker(absent);
         if (!absent) showFeedback("Encoding status", "Unavailable");
         else if (monitored) showFeedback("Encoding queue", "Ended");
         return;
@@ -230,7 +231,8 @@ mp.add_key_binding(
   options.showEncodingStatusKeybinding,
   "show-encoding-status",
   () => {
-    options.showEncodingStatus = !options.showEncodingStatus;
+    options.showEncodingStatus = !manager && !options.showEncodingStatus;
+    if (manager) manager.close();
 
     if (options.showEncodingStatus) {
       registerStatusChecker();
@@ -243,14 +245,12 @@ mp.add_key_binding(
 
 mp.add_key_binding(undefined, "drag-status", panelButton, { complex: true });
 
-mp.add_key_binding(options.statusDetailsKeybinding, "status-details", () => {
-  options.statusDetails = !options.statusDetails;
-  if (lastStatus) {
-    drawStatus(lastStatus);
-  } else {
-    showFeedback("Progress", options.statusDetails ? "Detailed" : "Compact");
-  }
-});
+function toggleDetails() {
+  if (manager) manager.close();
+  else openManager();
+}
+
+mp.add_key_binding(options.statusDetailsKeybinding, "status-details", toggleDetails);
 
 mp.add_key_binding(options.keybinding1, "pwebm-encode1", () =>
   encode(options.params1),
@@ -260,7 +260,4 @@ mp.add_key_binding(options.keybinding2, "pwebm-encode2", () =>
   encode(options.params2),
 );
 
-mp.add_key_binding(options.queueKeybinding || undefined, "queue", () => {
-  if (manager) manager.close();
-  else openManager();
-});
+mp.add_key_binding(options.queueKeybinding || undefined, "queue", toggleDetails);

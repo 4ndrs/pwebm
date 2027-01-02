@@ -59,6 +59,7 @@ const LiveResponse = z.object({
   data: z.object({
     session: z.uuid(),
     paused: z.boolean(),
+    progress: StatusSchema,
     requests: z.array(z.object({ id: z.int().positive(), active: z.boolean(), label: z.string(), ranges: z.array(z.string()) })),
   }),
 });

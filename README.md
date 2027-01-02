@@ -65,7 +65,9 @@ for an MKV. You can keep watching while pwebm encodes.
 
 With pwebm 1.4.0 or later, press **Ctrl+S** during an encode to show the
 [draggable progress panel](mpv/README.md#queue-overlay).
-Set `queueKeybinding=ctrl+g` to [manage the live queue](mpv/README.md#manage-the-live-queue) during playback.
+With the current helper, click the expand button or press **Ctrl+Shift+S**
+to [manage the live queue](mpv/README.md#manage-the-live-queue) during playback.
+Set `queueKeybinding=ctrl+g` for an additional shortcut.
 Starting with 1.5.0, a capsule briefly shows the new setting when you
 toggle progress or press **Ctrl+V** to toggle subtitle burning.
 

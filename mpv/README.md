@@ -58,28 +58,36 @@ on Linux. If a clip is missing, check the [pwebm log](../README.md#logging).
 
 ## Manage the live queue
 
-Set `queueKeybinding=ctrl+g` in `script-opts/pwebm-helper.conf` and restart
-mpv. Press **Ctrl+G** to open or close the queue independently of progress.
-The helper refreshes the list about once a second while open. It hides the
-progress panel and its drag area but keeps monitoring if enabled. **Ctrl+S**
-still toggles monitoring. Closing the queue restores the latest progress
-only if monitoring is on. Shortcut feedback appears above the queue.
+Press **Ctrl+Shift+S** or click the top-right button on the progress panel.
+The active clip stays at the top. Its pass, attempt and percentage come
+from the same snapshot as its name. The first pass and jobs with unknown
+progress omit the percentage. The list refreshes about once a second
+while expanded. **NEXT** marks the first waiting clip.
 
-- Use **Up** and **Down** to highlight a request by ID, name and clip range.
-  Long filenames are shortened. The selected clip’s full time range stays
-  visible during confirmation. Press **Enter** on a waiting request to put it next.
-- **P** pauses dispatch or resumes it. The current encode finishes even
-  when dispatch is paused. Playback continues.
-- Press **X** on the selected request, then **Enter** to confirm cancellation.
-  Press **X** again to keep it. Cancelling an active direct output such as
-  an MKV can leave an incomplete file.
-- **Esc** closes the panel and restores the normal keys. Closing after
-  confirmation leaves the submitted action running.
+| Action | Mouse | Keyboard |
+| --- | --- | --- |
+| Select | Click the active clip or a waiting row. Use the header arrows for more pages. | **Up** or **Down** |
+| Prioritize | Select a waiting clip and click **Encode next**. | **Enter** |
+| Pause or resume dispatch | **Pause queue** or **Resume** | **P** |
+| Cancel the selected job | **Cancel**, check the ID and range, then **Confirm cancellation**. | **X**, then **Enter** |
+| Abandon confirmation | **Keep job** | **X** again |
+| Collapse | Top-right button | **Esc** or **Ctrl+Shift+S** |
 
-A restart or a change from waiting to encoding clears the selection and
-any pending confirmation. Select again with an arrow. If the panel reports
-that the queue is unavailable, check that the helper, CLI and running queue
-all support live controls. Let an older queue finish before trying again.
+Pausing dispatch lets the current encode finish. Playback continues.
+Cancelling a direct output such as an MKV can leave an incomplete file.
+Long filenames are shortened. The footer shows the selected ID and clip
+ranges. If the queue restarts or the selected job starts encoding,
+select again before acting. Closing after confirmation leaves the action
+running.
+
+**Ctrl+S** hides either view and stops monitoring. Collapsing with **Esc**
+returns to compact progress if monitoring is enabled. Otherwise it closes
+the panel. Queue action keys are active only with a live list open.
+For another shortcut, set `queueKeybinding=ctrl+g` in
+`script-opts/pwebm-helper.conf` and restart mpv.
+
+An older CLI or queue may only support read-only progress. If controls
+are unavailable, update the CLI and helper and let any older queue finish.
 
 ## Queue overlay
 
@@ -102,11 +110,11 @@ stationary message with the same duration.
 Press **Ctrl+Shift+S** to see how many clips are waiting and the attempt
 number for two-pass jobs. The compact view also shows retries.
 
-![Switching to detailed progress and watching the queue advance to the next clip](../docs/media/mpv-details.webp)
-
 ### Move the panel
 
-Drag the panel with the left mouse button. Release near an edge or corner
+Drag anywhere on the compact panel except the expand button, including
+the pass label or progress bar. In the expanded view, drag the header.
+Release the left mouse button near an edge or corner
 to snap it into place, or drop it in the middle to leave it there.
 Dragging the video outside the panel still works as usual.
 
@@ -114,7 +122,7 @@ Dragging the video outside the panel still works as usual.
 
 The panel keeps its relative position when you resize the window or hide
 and show progress. Restarting mpv restores the configured corner. On builds
-without mouse area support, the panel stays in that corner.
+without mouse area support, the panel stays in that corner and the keyboard controls still work.
 
 ### Display settings
 
@@ -169,12 +177,12 @@ params1=--size-limit 6 --extra-params -c:a libopus -b:a 128k
 | `inputSeeking` | `no` | Put marks before the input unless `burnSubs` is enabled. |
 | `showEncodingStatus` | `no` | Monitor the queue at startup and after submitting clips. |
 | `showEncodingStatusKeybinding` | `ctrl+s` | Toggle monitoring. |
-| `feedbackMotion` | `yes` | Animate temporary messages. Set to `no` to show and hide them instantly. |
+| `feedbackMotion` | `yes` | Animate temporary messages and panel expansion or collapse. Set to `no` for instant changes. |
 | `statusDetails` | `no` | Start in detailed mode when monitoring. |
 | `queueKeybinding` | Unbound | Open or close live queue controls, e.g. `ctrl+g`. |
-| `statusDetailsKeybinding` | `ctrl+shift+s` | Switch views. |
+| `statusDetailsKeybinding` | `ctrl+shift+s` | Expand or collapse the live queue. |
 | `statusPosition` | `top-right` | Start in `top-left`, `top-right`, `bottom-left` or `bottom-right`. |
-| `statusDraggable` | `yes` | Set to `no` to leave all mouse input to mpv. |
+| `statusDraggable` | `yes` | Set to `no` to disable dragging and clickable controls, leaving mouse input to mpv. |
 | `statusSnap` | `yes` | Set to `no` for free placement without snapping to edges. |
 | `statusScale` | `1` | Scale the panel from 0.5 to 2, limited by available space. |
 | `statusOpacity` | `93` | Background opacity from 0 to 100 percent. |

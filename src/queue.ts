@@ -157,7 +157,7 @@ const session = crypto.randomUUID();
 
 function liveQueue() {
   return {
-    session, paused: !!store.pause,
+    session, paused: !!store.pause, progress: status.getStatus(),
     requests: orderedRequests().map(request => ({
       id: request.id, active: request === store.active, ...requestLabel(request),
     })),

@@ -6,6 +6,7 @@ interface QueueRow {
 }
 
 interface QueueView {
+  progress: ParsedStatus;
   session: string;
   paused: boolean;
   requests: QueueRow[];
@@ -19,7 +20,12 @@ function readQueue(stdout: string): QueueView | undefined {
         view.requests.every(row => row && typeof row.label === "string" &&
           typeof row.active === "boolean" && count(row.id) &&
           Array.isArray(row.ranges) && row.ranges.length <= 2 &&
-          row.ranges.every(range => typeof range === "string"))) return view;
+          row.ranges.every(range => typeof range === "string"))) {
+      const progress = parseStatus(JSON.stringify(view.progress));
+      if (progress.stage === "IDLE" && view.progress?.stage !== "IDLE") return;
+      view.progress = progress;
+      return view;
+    }
   } catch {
     // Older CLIs may print usage instead of JSON.
   }
@@ -34,10 +40,11 @@ function shortName(label: string) {
     glyphs.slice(0, 12).join("") + "…" + glyphs.slice(-5).join("");
 }
 
-let manager: { close(): void; draw(): void } | undefined;
+let manager: { close(): void; draw(): void; statusChanged(): void; monitorEnded(): void } | undefined;
 
 function openManager() {
-  const panel = mp.create_osd_overlay("ass-events");
+  const followsMonitor = !!lastStatus;
+  let monitoringEnded = false;
   let view: QueueView | undefined;
   let notice = "Loading…";
   let timer: number | undefined;
@@ -46,16 +53,21 @@ function openManager() {
   let selected: QueueRow | undefined;
   let busy = false;
   let confirming = false;
+  let confirmAfter = 0;
   let firstSnapshot = true;
 
-  function move(delta: number) {
-    if (!view || busy) return;
+  function select(row: QueueRow) {
+    selected = row;
     confirming = false;
     notice = "";
+    draw();
+  }
+
+  function move(delta: number) {
+    if (!view || busy || !view.requests.length) return;
     const rows = view.requests;
     const index = selected ? rows.indexOf(selected) + delta : 0;
-    selected = rows[Math.max(0, Math.min(rows.length - 1, index))];
-    draw();
+    select(rows[Math.max(0, Math.min(rows.length - 1, index))]);
   }
 
   function send(...[action, row]: ["--cancel" | "--prioritize", QueueRow] | ["--pause-queue" | "--resume-queue"]) {
@@ -80,57 +92,121 @@ function openManager() {
     x: () => {
       if (!selected || busy) return;
       confirming = !confirming;
+      confirmAfter = mp.get_time() + 0.5;
       draw();
     },
     p: () => send(view?.paused ? "--resume-queue" : "--pause-queue"),
   };
 
+  let bound = false;
+  function bindActions(enable: boolean) {
+    if (bound === enable) return;
+    bound = enable;
+    Object.keys(keys).forEach(key => {
+      if (key === "ESC") return;
+      if (enable) mp.add_forced_key_binding(key, "queue-" + key, keys[key]);
+      else mp.remove_key_binding("queue-" + key);
+    });
+  }
+
   function draw() {
     const rows = view?.requests || [];
-    const width = 490;
+    const active = rows[0]?.active ? rows[0] : undefined;
+    const waiting = active ? rows.slice(1) : rows;
+    const index = selected ? waiting.indexOf(selected) : -1;
+    const first = index > 0 ? Math.floor(index / 3) * 3 : 0;
+    const visible = waiting.slice(first, first + 3);
+    const progress = view?.progress || lastStatus || { stage: "IDLE" };
+    const percent = percentage(progress);
     const ranges = selected?.ranges || [];
-    const height = 114 + ranges.length * 19 + 30 * Math.min(7, rows.length);
-    const canvas = overlayCanvas(mp.get_osd_size(), width + 40, height + 126,
-      Math.max(0.5, Math.min(2, options.statusScale)));
-    panel.res_x = canvas.width;
-    panel.res_y = canvas.height;
-    const left = Math.round((canvas.width - width) / 2);
-    // Keep room for the feedback capsule even with seven rows on a small player.
-    const top = Math.max(106, Math.round((canvas.height - height) / 2));
-    panelBounds = {
-      left: left / canvas.width, right: (left + width) / canvas.width,
-      top: top / canvas.height, bottom: (top + height) / canvas.height,
+    const listTop = active || !view ? 148 : 94;
+    const footer = listTop + visible.length * 39 + 18;
+    const height = footer + (options.statusDraggable && setMouseArea ? 75 : 95) + ranges.length * 16;
+    const { box, text, finish, accent, icon, target: hitBox } = panelCanvas(476, height);
+    // A click can span a refresh. Its release must still refer to the same job.
+    const identity = (row?: QueueRow) => [view?.session, row?.id, row?.active].join("/");
+    const pick = (row: QueueRow, y: number, h: number) => {
+      const hover = !busy && hitBox(identity(row), 15, y, 446, h, () => select(row));
+      if (row === selected || hover) box(15, y, 446, h, 9, row === selected ? "393B22" : "372F26");
     };
-    redrawFeedback?.();
-    const accent = accentColor(options.statusAccent);
-    const lines: string[] = [];
-    const at = (x: number, y: number, color: string) =>
-      "{\\pos(" + (left + x) + "," + (top + y) + ")\\bord0\\shad0\\1c&H" + color + "&";
-    const text = (x: number, y: number, label: string, color = white, size = 16) =>
-      lines.push(at(x, y, color) + "\\an4\\q2\\fnArial\\b1\\fs" + size + "}" + label);
-    lines.push(at(0, 0, "211A14") + "\\an7\\p1}" + roundedBox(width, height, 14));
-    text(18, 22, "PWEBM   /   QUEUE", accent);
-    if (rows.length > 7) text(208, 22, (selected ? rows.indexOf(selected) + 1 : "–") + " / " + rows.length, muted, 14);
-    text(320, 22, view ? (view.paused ? "Dispatch paused" : "Dispatch running") : "", muted);
-    const first = Math.max(0, selected ? rows.indexOf(selected) - 6 : 0);
-    rows.slice(first, first + 7).forEach((row, i) => {
-      const y = 55 + i * 30;
-      if (selected === row) lines.push(at(9, y - 14, "463A2C") + "\\an7\\p1}" + roundedBox(width - 18, 28, 8));
-      text(18, y, "#" + row.id, accent);
-      text(78, y, row.active ? "Encoding" : "Waiting", muted, 14);
-      text(160, y, shortName(row.label));
+    const danger = "9394FF";
+    const pages = waiting.length > 3;
+    const state = view?.paused ? "Queue paused" : waiting.length + " waiting";
+    if (pages && frame) {
+      const page = (x: number, next: number, arrow: string) => {
+        const row = waiting[next];
+        const hover = row && !busy && hitBox("page" + identity(row), x, 8, 28, 25, () => select(row));
+        box(x, 8, 28, 25, 7, hover ? "504437" : "382F26");
+        text(x + 9, 20, arrow, 21, row ? white : "867D75");
+      };
+      text(198, 20, (first + 1) + "–" + (first + visible.length), 13, muted, true);
+      page(210, first - 3, "‹");
+      page(246, first + 3, "›");
+    }
+    text(420, 20, view ? state : "QUEUE", 14, muted, true);
+    if (active || !view) {
+      if (active) pick(active, 42, 90);
+      if (active) {
+        text(25, 63, "#" + active.id, 13, muted);
+        text(71, 63, shortName(active.label), 19, white, false, 304);
+      } else text(25, 63, passName(progress), 18, white);
+      if (percent !== undefined) {
+        text(451, 63, percent + "%", 24, white, true);
+        box(25, 83, 426, 6, 3, "51463A");
+        if (percent) box(25, 83, Math.round(426 * percent / 100), 6, 3, accent);
+      }
+      const attempt = "tries" in progress ? "   ·   Attempt " + progress.tries : "";
+      const summary = active ? passName(progress) : progress.stage === "IDLE" ? "" :
+        (progress.total - progress.current) + " queued";
+      text(25, 109, summary + attempt, 13, muted);
+      if (active?.ranges.length) text(451, 109, queueText(active.ranges[0]), 13, muted, true, 222);
+    } else text(19, 62, waiting.length ? "Waiting for resume" : "Queue complete", 16, accent);
+
+    if (waiting.length) box(21, listTop - 8, 434, 1, 0, "473A30");
+    visible.forEach((row, i) => {
+      const y = listTop + i * 39;
+      const color = selected === row ? accent : muted;
+      pick(row, y, 39);
+      text(25, y + 20, "#" + row.id, 13, color);
+      text(65, y + 20, shortName(row.label), 15, white, false, row === waiting[0] ? 166 : 208);
+      if (row === waiting[0]) {
+        box(237, y + 10, 44, 19, 6, "49482C");
+        text(244, y + 20, "NEXT", 11, accent);
+      }
+      if (row.ranges.length) text(451, y + 20, queueText(row.ranges[0]), 12, color, true, 164);
     });
-    ranges.forEach((range, i) => {
-      text(18, height - 49 - 19 * (ranges.length - i), queueText(range), white, 14);
-    });
-    const prompt = confirming && selected
-      ? "Cancel #" + selected.id + "?   Enter to confirm   ·   X to keep"
-      : notice || "Pausing lets the current encode finish";
-    text(18, height - 46, busy ? "Updating…" : prompt, accent, 15);
-    text(18, height - 20, confirming ? "Esc  Close without cancelling"
-      : "↑ ↓  Select   Enter  Prioritize   P  Pause / resume   X  Cancel   Esc  Close", muted, 14);
-    panel.data = lines.join("\n");
-    panel.update();
+    const target = selected ? "#" + selected.id + "  ·  " + shortName(selected.label) : "";
+    const hint = view?.paused ? (active ? "Current encode can finish" : "Resume to start next") :
+      "↑ ↓  Select   ·   Esc  Close";
+    const prompt = confirming ? "Cancel " + target + "?   Enter to confirm" :
+      notice || "Selected " + target;
+    text(18, footer, busy ? "Updating…" : prompt, 13, confirming ? danger : muted, false, confirming || !view ? 440 : 276);
+    if (!confirming && view) text(458, footer, hint, 12, muted, true);
+    ranges.forEach((range, i) => text(18, footer + 16 * (i + 1), queueText(range), 13, accent, false, 440));
+    if (!frame && view) text(18, height - 64, confirming ? "Enter  Confirm     X  Keep job     Esc  Close" :
+      "↑ ↓  Select     Enter  Next     P  Pause / resume     X  Cancel     Esc  Close", 12, muted);
+    const button = (x: number, w: number, label: string, fill: string, color: string,
+      run?: (pressedAt: number) => void, path?: string) => {
+      const hover = !busy && run && hitBox(label + identity(selected), x, height - 51, w, 36, run);
+      box(x, height - 51, w, 36, 8, hover ? (fill === accent ? white : "504437") : fill);
+      const fg = !busy && run ? color : "867D75";
+      if (path) icon(x + 12, height - 39, fg, path);
+      text(x + (path ? 34 : 13), height - 33, label, 14, fg);
+    };
+    if (confirming) {
+      button(15, 115, "Keep job", "372B22", white, keys.x);
+      button(260, 201, "Confirm cancellation", "302035", danger, pressedAt => {
+        if (pressedAt >= confirmAfter) keys.ENTER();
+      });
+    } else if (view) {
+      button(15, 136, view.paused ? "Resume" : "Pause queue", "372B22", white, keys.p,
+        view.paused ? "m 0 0 l 11 6 0 12" : "m 0 0 l 3 0 3 12 0 12 m 7 0 l 10 0 10 12 7 12");
+      button(159, 143, "Encode next", index > 0 ? accent : "453E31", ink, index > 0 ? keys.ENTER : undefined,
+        "m 0 0 l 7 6 0 12 m 8 0 l 15 6 8 12");
+      button(356, 105, "Cancel", "302035", danger, selected ? keys.x : undefined,
+        "m 0 2 l 2 0 6 4 10 0 12 2 8 6 12 10 10 12 6 8 2 12 0 10 4 6");
+    }
+    finish();
   }
 
   function close() {
@@ -139,11 +215,14 @@ function openManager() {
       clearTimeout(timer);
       if (pending !== undefined) mp.abort_async_command(pending);
     }
-    Object.keys(keys).forEach(key => mp.remove_key_binding("queue-" + key));
-    panel.remove();
-    panelBounds = undefined;
-    if (options.showEncodingStatus && lastStatus) drawStatus(lastStatus);
-    else redrawFeedback?.();
+    bindActions(false);
+    mp.remove_key_binding("queue-ESC");
+    options.statusDetails = false;
+    hideStatus();
+    if (options.showEncodingStatus && lastStatus) {
+      drawStatus(lastStatus);
+      animatePanel(false);
+    } else redrawFeedback?.();
   }
 
   function refresh(command?: string) {
@@ -163,9 +242,15 @@ function openManager() {
       const previous = view;
       const reply = result as { status: number; stdout: string; stderr: string } | undefined;
       view = ok && reply?.status === 0 ? readQueue(reply.stdout) : undefined;
+      const absent = /^No current main instance running\s*$/.test(reply?.stderr || "");
+      if (absent && monitoringEnded) {
+        close();
+        return;
+      }
+      bindActions(!!view);
       notice = view ? (view.requests.length ? "" : "Queue empty")
         : command ? "Action unconfirmed · Check queue before retrying"
-        : /^No current main instance running\s*$/.test(reply?.stderr || "")
+        : absent
           ? "No running queue" : "Queue unavailable · Check pwebm version";
       if (firstSnapshot) selected = view?.requests[0];
       else {
@@ -183,9 +268,23 @@ function openManager() {
     pending = id;
   }
 
-  hideStatus();
-  manager = { close, draw };
-  Object.keys(keys).forEach(key => mp.add_forced_key_binding(key, "queue-" + key, keys[key]));
+  options.statusDetails = true;
+  manager = {
+    close, draw,
+    statusChanged() {
+      // Older CLIs can still supply read-only progress. Never mix it with live rows.
+      if (!view) draw();
+    },
+    monitorEnded() {
+      if (!followsMonitor) return;
+      // A newer live session may already own the socket. Let its own read
+      // determine when to close, without resending or aborting any action.
+      monitoringEnded = true;
+      if (!view) close();
+    },
+  };
+  mp.add_forced_key_binding("ESC", "queue-ESC", close);
   draw();
+  animatePanel(true);
   refresh();
 }
