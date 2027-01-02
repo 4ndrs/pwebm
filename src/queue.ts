@@ -1,7 +1,7 @@
 import { checkSources, captureSources } from "./retry";
 import { seekRange } from "./request";
 import { status } from "./status";
-import type { QueueCommand } from "./schema/ipc";
+import type { LiveAction, QueueCommand } from "./schema/ipc";
 import { basename } from "node:path";
 import { safeText, interactive, TerminalProgress, type Pass } from "./terminal";
 import { EncodingError } from "./encoding-error";
@@ -135,24 +135,53 @@ const getTotalCount = () => store.total;
 const getProcessedCount = () => store.total - store.queue.length;
 const getStatus = () => `Encoding ${getProcessedCount()} of ${store.total}`;
 
-function describe({ id, args }: Request) {
+function requestLabel({ args }: Request) {
   const input = args.inputs[0];
   const inputRange = seekRange(input);
   const outputRange = seekRange(args.output);
-  const range = inputRange && outputRange
-    ? ` [input ${inputRange}] [output ${outputRange}]`
-    : inputRange || outputRange ? ` [${inputRange || outputRange}]` : "";
+  const ranges = inputRange && outputRange
+    ? ["input " + inputRange, "output " + outputRange]
+    : [inputRange || outputRange].filter(Boolean);
   const file = args.output?.file || input?.file || "input";
   const name = file.includes("://")
     ? basename(URL.parse(file)?.pathname ?? "") || "stream"
     : basename(file);
+  return { label: safeText(name), ranges: ranges.map(safeText) };
+}
+
+function orderedRequests() {
+  return store.active ? [store.active, ...store.queue] : store.queue;
+}
+
+const session = crypto.randomUUID();
+
+function liveQueue() {
+  return {
+    session, paused: !!store.pause, progress: status.getStatus(),
+    requests: orderedRequests().map(request => ({
+      id: request.id, active: request === store.active, ...requestLabel(request),
+    })),
+  };
+}
+
+function applyLiveAction(command: LiveAction) {
+  if (command.session !== session || store.abort) return false;
+  if ("id" in command) {
+    if (command.active !== (store.active?.id === command.id)) return false;
+  } else if ((command.action === "--resume-queue") !== !!store.pause) return false;
+  // No await between checking the selected request and dispatching the action.
+  return queue.control(command).then(result => result.success);
+}
+
+function describe(request: Request) {
+  const { id } = request;
   const state = store.active?.id === id ? "encoding" : "waiting ";
-  return safeText(`#${id}  ${state}  ${name}${range}`);
+  const { label, ranges } = requestLabel(request);
+  return `#${id}  ${state}  ${label}` + ranges.map(range => ` [${range}]`).join("");
 }
 
 function list() {
-  const requests = store.active ? [store.active, ...store.queue] : store.queue;
-  const lines = requests.map(describe);
+  const lines = orderedRequests().map(describe);
   if (store.pause) lines.unshift("Queue paused");
   return lines.join("\n");
 }
@@ -190,6 +219,8 @@ async function control(command: QueueCommand) {
 }
 
 export const queue = {
+  liveQueue,
+  applyLiveAction,
   control,
   push,
   start,

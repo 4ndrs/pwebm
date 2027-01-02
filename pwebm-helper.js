@@ -29,11 +29,11 @@ var count = function (value) {
 };
 var parseStatus = function (status) {
     try {
-        var _a = JSON.parse(status), stage = _a.stage, current = _a.current, total = _a.total, tries = _a.tries, percentage = _a.percentage;
+        var _a = JSON.parse(status), stage = _a.stage, current = _a.current, total = _a.total, tries = _a.tries, percentage_1 = _a.percentage;
         if (!count(current) || !count(total) || current > total)
             return { stage: "IDLE" };
-        var progress = typeof percentage === "number" && isFinite(percentage)
-            ? percentage : undefined;
+        var progress = typeof percentage_1 === "number" && isFinite(percentage_1)
+            ? percentage_1 : undefined;
         if (stage === "SINGLE-PASS")
             return { stage: stage, current: current, total: total, percentage: progress };
         if (count(tries)) {
@@ -62,10 +62,39 @@ var pointer = function () {
         return;
     return { x: pos.x / frame.scaleX, y: pos.y / frame.scaleY };
 };
-var followPointer = function () {
-    var pos = pointer();
-    if (!pos || !grab || !frame || !placement || !lastStatus)
+var targets = [];
+var pressed;
+var hovered;
+function redrawPanel() {
+    if (manager)
+        manager.draw();
+    else if (lastStatus)
+        drawStatus(lastStatus);
+}
+function hit(pos) {
+    if (!frame)
         return;
+    var x = pos.x - frame.left;
+    var y = pos.y - frame.top;
+    for (var _i = 0, targets_1 = targets; _i < targets_1.length; _i++) {
+        var target = targets_1[_i];
+        if (x >= target.x && x < target.x + target.w && y >= target.y && y < target.y + target.h)
+            return target;
+    }
+}
+var followPointer = function () {
+    var _a;
+    var pos = pointer();
+    if (!pos || !frame || !placement)
+        return;
+    if (!grab) {
+        var key = (_a = hit(pos)) === null || _a === void 0 ? void 0 : _a.key;
+        if (key !== hovered) {
+            hovered = key;
+            redrawPanel();
+        }
+        return;
+    }
     // Store fractions of the available space, so placement survives resizing.
     var fraction = function (distance, travel, fallback) {
         return travel ? Math.max(0, Math.min(1, distance / travel)) : fallback;
@@ -74,11 +103,10 @@ var followPointer = function () {
         x: fraction(pos.x - grab.x - margin, frame.travelX, placement.x),
         y: fraction(pos.y - grab.y - margin, frame.travelY, placement.y),
     };
-    drawStatus(lastStatus);
+    redrawPanel();
 };
 var stopDragging = function () {
-    if (grab)
-        mp.unobserve_property(followPointer);
+    pressed = undefined;
     grab = undefined;
 };
 var snapTimer;
@@ -103,12 +131,12 @@ var snapToEdges = function () {
     var start = mp.get_time();
     var step = function () {
         snapTimer = undefined;
-        if (!lastStatus || !frame)
+        if (!frame)
             return;
         var t = (mp.get_time() - start) * 40;
         var remaining = t < 6.4 ? (1 + t) * Math.exp(-t) : 0;
         placement = { x: x + (from.x - x) * remaining, y: y + (from.y - y) * remaining };
-        drawStatus(lastStatus);
+        redrawPanel();
         if (remaining && frame)
             snapTimer = setTimeout(step, 16);
     };
@@ -124,8 +152,18 @@ var panelButton = function (event) {
         if (!pos || !frame || grab)
             return;
         cancelSnap();
-        grab = { x: pos.x - frame.left, y: pos.y - frame.top };
-        mp.observe_property("mouse-pos", "native", followPointer);
+        var target = hit(pos);
+        pressed = target && { key: target.key, at: mp.get_time() };
+        if (!pressed && (!manager || pos.y - frame.top < 40))
+            grab = { x: pos.x - frame.left, y: pos.y - frame.top };
+    }
+    else if (event.event === "up" && pressed) {
+        var pos = pointer();
+        var target = pos && hit(pos);
+        var key = pressed.key, at = pressed.at;
+        pressed = undefined;
+        if (target && key === target.key)
+            target.run(at);
     }
     else if (event.event === "up" && grab) {
         followPointer();
@@ -136,8 +174,12 @@ var panelButton = function (event) {
 var disablePanelInput = function () {
     cancelSnap();
     stopDragging();
-    if (frame)
+    if (frame) {
+        mp.unobserve_property(followPointer);
         mp.commandv("disable-section", section);
+    }
+    targets = [];
+    hovered = undefined;
     frame = undefined;
 };
 var panelPosition = function (size, canvasWidth, canvasHeight, width, height) {
@@ -165,8 +207,10 @@ var panelPosition = function (size, canvasWidth, canvasHeight, width, height) {
         // Set the hit box before enabling. mpv handles window dragging everywhere else.
         setMouseArea(section, Math.round(left * scaleX), Math.round(top * scaleY), Math.round((left + width) * scaleX), Math.round((top + height) * scaleY));
         frame = { left: left, top: top, travelX: travelX, travelY: travelY, scaleX: scaleX, scaleY: scaleY };
-        if (enable)
+        if (enable) {
             mp.commandv("enable-section", section);
+            mp.observe_property("mouse-pos", "native", followPointer);
+        }
     }
     return { left: left, top: top };
 };
@@ -177,20 +221,16 @@ var accentColor = function (rgb) { return /^[0-9a-f]{6}$/i.test(rgb)
     : "C3E961"; };
 var white = "FAF7F1";
 var muted = "D1BFB0";
-var roundedBox = function (w, h, radius, circular) {
-    if (circular === void 0) { circular = false; }
+var roundedBox = function (w, h, radius) {
     var r = Math.min(radius, w / 2, h / 2);
     // Circular caps use the cubic approximation of a quarter circle.
-    // Keep the queue's original corner profile and p1 coordinates.
-    var d = circular ? r * 0.447715 : 0;
+    var d = r * 0.447715;
     var path = [
         "m", r, 0, "l", w - r, 0, "b", w - d, 0, w, d, w, r,
         "l", w, h - r, "b", w, h - d, w - d, h, w - r, h,
         "l", r, h, "b", d, h, 0, h - d, 0, h - r,
         "l", 0, r, "b", 0, d, d, 0, r, 0,
     ];
-    if (!circular)
-        return path.join(" ");
     // ASS p4 paths use eighths of a unit. Round ties to even as in the artwork.
     return path.map(function (n) {
         if (typeof n === "string")
@@ -212,17 +252,46 @@ var overlayCanvas = function (size, minWidth, minHeight, scale) {
     };
 };
 var panelBounds;
-var drawStatus = function (status) {
-    var size = mp.get_osd_size();
-    var width = 270;
-    var active = status.stage !== "IDLE";
-    var percent = "percentage" in status && status.percentage !== undefined
+var passName = function (status) { return ({
+    "IDLE": "Waiting for encoder",
+    "FIRST-PASS": "Pass 1 of 2",
+    "SECOND-PASS": "Pass 2 of 2",
+    "SINGLE-PASS": "Single pass",
+})[status.stage]; };
+var percentage = function (status) {
+    return "percentage" in status && status.percentage !== undefined
         ? Math.max(0, Math.min(100, Math.round(status.percentage))) : undefined;
-    var details = options.statusDetails && active;
-    var body = percent === undefined ? 68 : 82;
-    var height = body + (details ? 28 : 0);
+};
+var panelZoom = 1;
+var zoomTimer;
+function stopZoom() {
+    clearTimeout(zoomTimer);
+    zoomTimer = undefined;
+    panelZoom = 1;
+}
+function animatePanel(expanding) {
+    stopZoom();
+    if (!options.feedbackMotion)
+        return;
+    var start = mp.get_time();
+    var step = function () {
+        var t = (mp.get_time() - start) * 25;
+        if (t >= 6)
+            stopZoom();
+        else {
+            panelZoom = 1 + (expanding ? -0.1 : 0.08) * Math.exp(-t) * Math.cos(t);
+            zoomTimer = setTimeout(step, 16);
+        }
+        redrawPanel();
+    };
+    step();
+}
+function panelCanvas(width, height) {
+    var size = mp.get_osd_size();
     var scale = Math.max(0.5, Math.min(2, options.statusScale));
-    var _a = overlayCanvas(size, width + margin * 2, height + margin * 2, scale), canvasWidth = _a.width, canvasHeight = _a.height;
+    // Zoom the fitted panel too. Cap overshoot when there is no spare room.
+    var fit = Math.min(1, panelZoom);
+    var _a = overlayCanvas(size, (width + margin * 2) / fit, (height + (manager ? 126 : margin * 2)) / fit, scale * panelZoom), canvasWidth = _a.width, canvasHeight = _a.height;
     var _b = panelPosition(size, canvasWidth, canvasHeight, width, height), left = _b.left, top = _b.top;
     var accent = accentColor(options.statusAccent);
     var opacity = Math.max(0, Math.min(100, options.statusOpacity));
@@ -233,28 +302,82 @@ var drawStatus = function (status) {
     };
     var box = function (x, y, w, h, r, color, alpha) {
         if (alpha === void 0) { alpha = "00"; }
-        return lines.push(at(x, y, color) + "\\an7\\alpha&H" + alpha + "&\\p1}" + roundedBox(w, h, r));
+        return lines.push(at(x, y, color) + "\\an7\\alpha&H" + alpha + "&\\p4}" + roundedBox(w, h, r));
     };
-    var text = function (x, y, label, font, color, right) {
+    var text = function (x, y, label, font, color, right, limit) {
         if (right === void 0) { right = false; }
-        return lines.push(at(x, y, color) + "\\an" + (right ? 6 : 4) + "\\fnArial\\b1\\fs" + font + "}" + label);
+        if (limit === void 0) { limit = 0; }
+        var fit = "";
+        if (limit) {
+            // Fit wide fallback fonts and keep a hard boundary between adjacent columns.
+            var start = left + x - (right ? limit : 0);
+            var units = label.replace(/[\x00-\x7f]/g, "").length;
+            var estimate = font * (units + (label.length - units) * 0.6);
+            fit = "\\clip(" + start + "," + top + "," + (start + limit) + "," + (top + height) + ")" +
+                "\\fscx" + Math.min(100, Math.floor(limit * 100 / Math.max(1, estimate)));
+        }
+        lines.push(at(x, y, color) + "\\an" + (right ? 6 : 4) + fit + "\\q2\\fnArial\\b1\\fs" + font + "}" + label);
     };
-    box(0, 0, width, height, 12, "211A14", alpha);
+    box(0, 0, width, height, 15, "211A14", alpha);
     // Three signal bars next to the wordmark.
     box(16, 16, 3, 7, 1, accent);
     box(21, 12, 3, 15, 1, accent);
     box(26, 14, 3, 11, 1, accent);
     text(37, 20, "PWEBM", 15, accent);
-    if (active)
-        text(width - 16, 20, status.current + " / " + status.total, 16, muted, true);
-    var pass = {
-        "IDLE": "Waiting for encoder",
-        "FIRST-PASS": "Pass 1 of 2",
-        "SECOND-PASS": "Pass 2 of 2",
-        "SINGLE-PASS": "Single pass",
-    }[status.stage];
+    var icon = function (x, y, color, path) {
+        return lines.push(at(x, y, color) + "\\an7\\p1}" + path);
+    };
+    targets = [];
+    var target = function (key, x, y, w, h, run) {
+        targets.push({ key: key, x: x, y: y, w: w, h: h, run: run });
+        return hovered === key;
+    };
+    if (frame) {
+        var x = width - 44;
+        var over = target(manager ? "collapse" : "expand", x, 8, 29, 25, toggleDetails);
+        box(x, 8, 29, 25, 7, over ? "504437" : "382F26");
+        // Four corners point outwards when compact and inwards when expanded.
+        for (var _i = 0, _c = [-1, 1]; _i < _c.length; _i++) {
+            var dx = _c[_i];
+            for (var _d = 0, _e = [-1, 1]; _d < _e.length; _d++) {
+                var dy = _e[_d];
+                var px = x + 14 + dx * (manager ? 2 : 6);
+                var py = 20 + dy * (manager ? 2 : 6);
+                box(px - (dx === (manager ? -1 : 1) ? 4 : 0), py, 5, 1, 0, white);
+                box(px, py - (dy === (manager ? -1 : 1) ? 4 : 0), 1, 5, 0, white);
+            }
+        }
+    }
+    function finish() {
+        var data = lines.join("\n");
+        if (overlay.data === data && overlay.res_x === canvasWidth && overlay.res_y === canvasHeight)
+            return;
+        overlay.res_x = canvasWidth;
+        overlay.res_y = canvasHeight;
+        overlay.data = data;
+        overlay.update();
+        // Normalized bounds also cover fixed panels and players without mouse areas.
+        panelBounds = {
+            left: left / canvasWidth, right: (left + width) / canvasWidth,
+            top: top / canvasHeight, bottom: (top + height) / canvasHeight,
+        };
+        redrawFeedback === null || redrawFeedback === void 0 ? void 0 : redrawFeedback();
+    }
+    return { box: box, text: text, finish: finish, accent: accent, icon: icon, target: target };
+}
+var drawStatus = function (status) {
+    if (manager)
+        return manager.statusChanged();
+    if (options.statusDetails)
+        return openManager();
+    var width = 270;
+    var percent = percentage(status);
+    var _a = panelCanvas(width, percent === undefined ? 68 : 82), text = _a.text, box = _a.box, finish = _a.finish, accent = _a.accent;
+    if (status.stage !== "IDLE")
+        text(width - 49, 20, status.current + " / " + status.total, 16, muted, true);
+    var pass = passName(status);
     text(16, 47, pass, 20, white);
-    if (!details && "tries" in status && status.tries > 1)
+    if ("tries" in status && status.tries > 1)
         text(129, 47, "Try " + status.tries, 16, "79CDFF");
     if (percent !== undefined) {
         text(width - 16, 46, percent + "%", 24, white, true);
@@ -263,27 +386,12 @@ var drawStatus = function (status) {
         if (percent > 0)
             box(16, 63, Math.round(track * percent / 100), 5, 2.5, accent);
     }
-    if (details) {
-        text(16, body + 6, (status.total - status.current) + " queued", 16, muted);
-        if ("tries" in status) {
-            text(width - 16, body + 6, "Attempt " + status.tries, 16, status.tries > 1 ? "79CDFF" : muted, true);
-        }
-    }
-    var data = lines.join("\n");
-    if (overlay.data === data && overlay.res_x === canvasWidth && overlay.res_y === canvasHeight)
-        return;
-    overlay.res_x = canvasWidth;
-    overlay.res_y = canvasHeight;
-    overlay.data = data;
-    overlay.update();
-    // Normalized bounds also cover fixed panels and players without mouse areas.
-    panelBounds = {
-        left: left / canvasWidth, right: (left + width) / canvasWidth,
-        top: top / canvasHeight, bottom: (top + height) / canvasHeight,
-    };
-    redrawFeedback === null || redrawFeedback === void 0 ? void 0 : redrawFeedback();
+    finish();
 };
 var hideStatus = function () {
+    if (manager)
+        return;
+    stopZoom();
     disablePanelInput();
     if (!overlay.data)
         return;
@@ -311,7 +419,7 @@ var showFeedback = function (title, value) {
         if (alpha === void 0) { alpha = "00"; }
         if (blur === void 0) { blur = 0; }
         return add(x, y, fill, "\\an7\\alpha&H" + alpha + "&\\blur" + blur + "\\p4}" +
-            roundedBox(w, h, r, true));
+            roundedBox(w, h, r));
     };
     box(2, 5, width - 4, 56, 28, "150D06", "94", 10);
     box(0, 0, width, 56, 28, ink, "0C");
@@ -490,7 +598,7 @@ var receiveStatus = function (id, event, line) {
             return;
         }
         var monitored = !!lastStatus;
-        unregisterStatusChecker();
+        unregisterStatusChecker(true);
         if (monitored)
             showFeedback("Encoding queue", "Ended");
         return;
@@ -511,6 +619,311 @@ var receiveStatus = function (id, event, line) {
     clearTimeout(bridgeTimeout);
     bridgeTimeout = setTimeout(fallbackToPolling, 30000);
 };
+function readQueue(stdout) {
+    var _a;
+    try {
+        var view = JSON.parse(stdout);
+        if (typeof view.session === "string" && view.session &&
+            typeof view.paused === "boolean" && Array.isArray(view.requests) &&
+            view.requests.every(function (row) { return row && typeof row.label === "string" &&
+                typeof row.active === "boolean" && count(row.id) &&
+                Array.isArray(row.ranges) && row.ranges.length <= 2 &&
+                row.ranges.every(function (range) { return typeof range === "string"; }); })) {
+            var progress = parseStatus(JSON.stringify(view.progress));
+            if (progress.stage === "IDLE" && ((_a = view.progress) === null || _a === void 0 ? void 0 : _a.stage) !== "IDLE")
+                return;
+            view.progress = progress;
+            return view;
+        }
+    }
+    catch (_b) {
+        // Older CLIs may print usage instead of JSON.
+    }
+}
+var queueText = function (text) { return text.replace(/[{}\\\x00-\x1f\x7f-\x9f\u2028\u2029]/g, " "); };
+// mpv's ES5 engine indexes UTF-16 units. Budget a full em per glyph.
+function shortName(label) {
+    var glyphs = queueText(label).match(/[\ud800-\udbff][\udc00-\udfff]|./g) || [];
+    return glyphs.length <= 18 ? glyphs.join("") :
+        glyphs.slice(0, 12).join("") + "…" + glyphs.slice(-5).join("");
+}
+var manager;
+function openManager() {
+    var followsMonitor = !!lastStatus;
+    var monitoringEnded = false;
+    var view;
+    var notice = "Loading…";
+    var timer;
+    var pending;
+    var selected;
+    var busy = false;
+    var confirming = false;
+    var confirmAfter = 0;
+    var firstSnapshot = true;
+    function select(row) {
+        selected = row;
+        confirming = false;
+        notice = "";
+        draw();
+    }
+    function move(delta) {
+        if (!view || busy || !view.requests.length)
+            return;
+        var rows = view.requests;
+        var index = selected ? rows.indexOf(selected) + delta : 0;
+        select(rows[Math.max(0, Math.min(rows.length - 1, index))]);
+    }
+    function send() {
+        var _a = [];
+        for (var _i = 0; _i < arguments.length; _i++) {
+            _a[_i] = arguments[_i];
+        }
+        var action = _a[0], row = _a[1];
+        if (!view || busy)
+            return;
+        confirming = false;
+        busy = true;
+        var command = JSON.stringify({ session: view.session, action: action, id: row === null || row === void 0 ? void 0 : row.id, active: row === null || row === void 0 ? void 0 : row.active });
+        // Supersede a read immediately. A confirmed action owns its own timeout.
+        if (pending !== undefined)
+            mp.abort_async_command(pending);
+        refresh(command);
+        draw();
+    }
+    var keys = {
+        ESC: close,
+        UP: function () { return move(-1); },
+        DOWN: function () { return move(1); },
+        ENTER: function () {
+            if (selected && confirming)
+                send("--cancel", selected);
+            else if (selected && !selected.active)
+                send("--prioritize", selected);
+        },
+        x: function () {
+            if (!selected || busy)
+                return;
+            confirming = !confirming;
+            confirmAfter = mp.get_time() + 0.5;
+            draw();
+        },
+        p: function () { return send((view === null || view === void 0 ? void 0 : view.paused) ? "--resume-queue" : "--pause-queue"); },
+    };
+    var bound = false;
+    function bindActions(enable) {
+        if (bound === enable)
+            return;
+        bound = enable;
+        Object.keys(keys).forEach(function (key) {
+            if (key === "ESC")
+                return;
+            if (enable)
+                mp.add_forced_key_binding(key, "queue-" + key, keys[key]);
+            else
+                mp.remove_key_binding("queue-" + key);
+        });
+    }
+    function draw() {
+        var _a;
+        var rows = (view === null || view === void 0 ? void 0 : view.requests) || [];
+        var active = ((_a = rows[0]) === null || _a === void 0 ? void 0 : _a.active) ? rows[0] : undefined;
+        var waiting = active ? rows.slice(1) : rows;
+        var index = selected ? waiting.indexOf(selected) : -1;
+        var first = index > 0 ? Math.floor(index / 3) * 3 : 0;
+        var visible = waiting.slice(first, first + 3);
+        var progress = (view === null || view === void 0 ? void 0 : view.progress) || lastStatus || { stage: "IDLE" };
+        var percent = percentage(progress);
+        var ranges = (selected === null || selected === void 0 ? void 0 : selected.ranges) || [];
+        var listTop = active || !view ? 148 : 94;
+        var footer = listTop + visible.length * 39 + 18;
+        var height = footer + (options.statusDraggable && setMouseArea ? 75 : 95) + ranges.length * 16;
+        var _b = panelCanvas(476, height), box = _b.box, text = _b.text, finish = _b.finish, accent = _b.accent, icon = _b.icon, hitBox = _b.target;
+        // A click can span a refresh. Its release must still refer to the same job.
+        var identity = function (row) { return [view === null || view === void 0 ? void 0 : view.session, row === null || row === void 0 ? void 0 : row.id, row === null || row === void 0 ? void 0 : row.active].join("/"); };
+        var pick = function (row, y, h) {
+            var hover = !busy && hitBox(identity(row), 15, y, 446, h, function () { return select(row); });
+            if (row === selected || hover)
+                box(15, y, 446, h, 9, row === selected ? "393B22" : "372F26");
+        };
+        var danger = "9394FF";
+        var pages = waiting.length > 3;
+        var state = (view === null || view === void 0 ? void 0 : view.paused) ? "Queue paused" : waiting.length + " waiting";
+        if (pages && frame) {
+            var page = function (x, next, arrow) {
+                var row = waiting[next];
+                var hover = row && !busy && hitBox("page" + identity(row), x, 8, 28, 25, function () { return select(row); });
+                box(x, 8, 28, 25, 7, hover ? "504437" : "382F26");
+                text(x + 9, 20, arrow, 21, row ? white : "867D75");
+            };
+            text(198, 20, (first + 1) + "–" + (first + visible.length), 13, muted, true);
+            page(210, first - 3, "‹");
+            page(246, first + 3, "›");
+        }
+        text(420, 20, view ? state : "QUEUE", 14, muted, true);
+        if (active || !view) {
+            if (active)
+                pick(active, 42, 90);
+            if (active) {
+                text(25, 63, "#" + active.id, 13, muted);
+                text(71, 63, shortName(active.label), 19, white, false, 304);
+            }
+            else
+                text(25, 63, passName(progress), 18, white);
+            if (percent !== undefined) {
+                text(451, 63, percent + "%", 24, white, true);
+                box(25, 83, 426, 6, 3, "51463A");
+                if (percent)
+                    box(25, 83, Math.round(426 * percent / 100), 6, 3, accent);
+            }
+            var attempt = "tries" in progress ? "   ·   Attempt " + progress.tries : "";
+            var summary = active ? passName(progress) : progress.stage === "IDLE" ? "" :
+                (progress.total - progress.current) + " queued";
+            text(25, 109, summary + attempt, 13, muted);
+            if (active === null || active === void 0 ? void 0 : active.ranges.length)
+                text(451, 109, queueText(active.ranges[0]), 13, muted, true, 222);
+        }
+        else
+            text(19, 62, waiting.length ? "Waiting for resume" : "Queue complete", 16, accent);
+        if (waiting.length)
+            box(21, listTop - 8, 434, 1, 0, "473A30");
+        visible.forEach(function (row, i) {
+            var y = listTop + i * 39;
+            var color = selected === row ? accent : muted;
+            pick(row, y, 39);
+            text(25, y + 20, "#" + row.id, 13, color);
+            text(65, y + 20, shortName(row.label), 15, white, false, row === waiting[0] ? 166 : 208);
+            if (row === waiting[0]) {
+                box(237, y + 10, 44, 19, 6, "49482C");
+                text(244, y + 20, "NEXT", 11, accent);
+            }
+            if (row.ranges.length)
+                text(451, y + 20, queueText(row.ranges[0]), 12, color, true, 164);
+        });
+        var target = selected ? "#" + selected.id + "  ·  " + shortName(selected.label) : "";
+        var hint = (view === null || view === void 0 ? void 0 : view.paused) ? (active ? "Current encode can finish" : "Resume to start next") :
+            "↑ ↓  Select   ·   Esc  Close";
+        var prompt = confirming ? "Cancel " + target + "?   Enter to confirm" :
+            notice || "Selected " + target;
+        text(18, footer, busy ? "Updating…" : prompt, 13, confirming ? danger : muted, false, confirming || !view ? 440 : 276);
+        if (!confirming && view)
+            text(458, footer, hint, 12, muted, true);
+        ranges.forEach(function (range, i) { return text(18, footer + 16 * (i + 1), queueText(range), 13, accent, false, 440); });
+        if (!frame && view)
+            text(18, height - 64, confirming ? "Enter  Confirm     X  Keep job     Esc  Close" :
+                "↑ ↓  Select     Enter  Next     P  Pause / resume     X  Cancel     Esc  Close", 12, muted);
+        var button = function (x, w, label, fill, color, run, path) {
+            var hover = !busy && run && hitBox(label + identity(selected), x, height - 51, w, 36, run);
+            box(x, height - 51, w, 36, 8, hover ? (fill === accent ? white : "504437") : fill);
+            var fg = !busy && run ? color : "867D75";
+            if (path)
+                icon(x + 12, height - 39, fg, path);
+            text(x + (path ? 34 : 13), height - 33, label, 14, fg);
+        };
+        if (confirming) {
+            button(15, 115, "Keep job", "372B22", white, keys.x);
+            button(260, 201, "Confirm cancellation", "302035", danger, function (pressedAt) {
+                if (pressedAt >= confirmAfter)
+                    keys.ENTER();
+            });
+        }
+        else if (view) {
+            button(15, 136, view.paused ? "Resume" : "Pause queue", "372B22", white, keys.p, view.paused ? "m 0 0 l 11 6 0 12" : "m 0 0 l 3 0 3 12 0 12 m 7 0 l 10 0 10 12 7 12");
+            button(159, 143, "Encode next", index > 0 ? accent : "453E31", ink, index > 0 ? keys.ENTER : undefined, "m 0 0 l 7 6 0 12 m 8 0 l 15 6 8 12");
+            button(356, 105, "Cancel", "302035", danger, selected ? keys.x : undefined, "m 0 2 l 2 0 6 4 10 0 12 2 8 6 12 10 10 12 6 8 2 12 0 10 4 6");
+        }
+        finish();
+    }
+    function close() {
+        manager = undefined;
+        if (!busy) {
+            clearTimeout(timer);
+            if (pending !== undefined)
+                mp.abort_async_command(pending);
+        }
+        bindActions(false);
+        mp.remove_key_binding("queue-ESC");
+        options.statusDetails = false;
+        hideStatus();
+        if (options.showEncodingStatus && lastStatus) {
+            drawStatus(lastStatus);
+            animatePanel(false);
+        }
+        else
+            redrawFeedback === null || redrawFeedback === void 0 ? void 0 : redrawFeedback();
+    }
+    function refresh(command) {
+        clearTimeout(timer);
+        var args = [options.executable, "--mpv-queue"];
+        if (command)
+            args.push(command);
+        var timeout = setTimeout(function () { return mp.abort_async_command(id); }, 5000);
+        timer = timeout;
+        var id = mp.command_native_async({
+            name: "subprocess",
+            args: args,
+            playback_only: false, capture_stdout: true, capture_stderr: true,
+        }, function (ok, result) {
+            clearTimeout(timeout);
+            if ((manager === null || manager === void 0 ? void 0 : manager.close) !== close || pending !== id)
+                return;
+            pending = undefined;
+            busy = false;
+            var previous = view;
+            var reply = result;
+            view = ok && (reply === null || reply === void 0 ? void 0 : reply.status) === 0 ? readQueue(reply.stdout) : undefined;
+            var absent = /^No current main instance running\s*$/.test((reply === null || reply === void 0 ? void 0 : reply.stderr) || "");
+            if (absent && monitoringEnded) {
+                close();
+                return;
+            }
+            bindActions(!!view);
+            notice = view ? (view.requests.length ? "" : "Queue empty")
+                : command ? "Action unconfirmed · Check queue before retrying"
+                    : absent
+                        ? "No running queue" : "Queue unavailable · Check pwebm version";
+            if (firstSnapshot)
+                selected = view === null || view === void 0 ? void 0 : view.requests[0];
+            else {
+                var old_1 = selected;
+                selected = old_1 && (previous === null || previous === void 0 ? void 0 : previous.session) === (view === null || view === void 0 ? void 0 : view.session)
+                    ? view === null || view === void 0 ? void 0 : view.requests.filter(function (row) { return row.id === old_1.id && row.active === old_1.active; })[0]
+                    : undefined;
+                if (view && !selected && view.requests.length)
+                    notice = "Queue changed · Select a request";
+            }
+            if (view)
+                firstSnapshot = false;
+            if (!selected)
+                confirming = false;
+            draw();
+            timer = setTimeout(function () { return refresh(); }, 1000);
+        });
+        pending = id;
+    }
+    options.statusDetails = true;
+    manager = {
+        close: close,
+        draw: draw,
+        statusChanged: function () {
+            // Older CLIs can still supply read-only progress. Never mix it with live rows.
+            if (!view)
+                draw();
+        },
+        monitorEnded: function () {
+            if (!followsMonitor)
+                return;
+            // A newer live session may already own the socket. Let its own read
+            // determine when to close, without resending or aborting any action.
+            monitoringEnded = true;
+            if (!view)
+                close();
+        },
+    };
+    mp.add_forced_key_binding("ESC", "queue-ESC", close);
+    draw();
+    animatePanel(true);
+    refresh();
+}
 var _a;
 var cropboxIsSet = function (box) {
     return typeof box.h === "number" && typeof box.w === "number";
@@ -585,6 +998,7 @@ var statusCheckerId;
 var lastStatus;
 var pending;
 var resizeOverlays = function () {
+    manager === null || manager === void 0 ? void 0 : manager.draw();
     if (lastStatus)
         drawStatus(lastStatus);
     // Even if the panel is already at its minimum canvas, feedback can resize.
@@ -611,14 +1025,17 @@ var registerStatusChecker = function () {
     else
         fallbackToPolling();
 };
-var unregisterStatusChecker = function () {
+var unregisterStatusChecker = function (ended) {
+    if (ended === void 0) { ended = false; }
     stopBridge();
     clearInterval(statusCheckerId);
     statusCheckerId = undefined;
     if (pending !== undefined)
         mp.abort_async_command(pending);
-    hideStatus();
     lastStatus = undefined;
+    if (ended)
+        manager === null || manager === void 0 ? void 0 : manager.monitorEnded();
+    hideStatus();
 };
 var pollStatus = function () {
     // mpv calls back even after an abort. Wait for that reply before polling again.
@@ -652,7 +1069,7 @@ var pollStatus = function () {
             var absent = ok && (process === null || process === void 0 ? void 0 : process.status) === 1 &&
                 /^No current main instance running\s*$/.test(process.stderr);
             var monitored = !!lastStatus;
-            unregisterStatusChecker();
+            unregisterStatusChecker(absent);
             if (!absent)
                 showFeedback("Encoding status", "Unavailable");
             else if (monitored)
@@ -684,6 +1101,7 @@ var options = {
     burnSubsKeybinding: "ctrl+v",
     showEncodingStatusKeybinding: "ctrl+s",
     statusDetailsKeybinding: "ctrl+shift+s",
+    queueKeybinding: "",
 };
 mp.options.read_options(options, "pwebm-helper");
 (_a = mp.register_script_message) === null || _a === void 0 ? void 0 : _a.call(mp, "pwebm-status", receiveStatus);
@@ -694,7 +1112,9 @@ if (options.showEncodingStatus) {
 }
 mp.add_key_binding(options.burnSubsKeybinding, "burn-subtitles", toggleBurnSubs);
 mp.add_key_binding(options.showEncodingStatusKeybinding, "show-encoding-status", function () {
-    options.showEncodingStatus = !options.showEncodingStatus;
+    options.showEncodingStatus = !manager && !options.showEncodingStatus;
+    if (manager)
+        manager.close();
     if (options.showEncodingStatus) {
         registerStatusChecker();
     }
@@ -704,18 +1124,17 @@ mp.add_key_binding(options.showEncodingStatusKeybinding, "show-encoding-status",
     showFeedback("Encoding status", options.showEncodingStatus ? "On" : "Off");
 });
 mp.add_key_binding(undefined, "drag-status", panelButton, { complex: true });
-mp.add_key_binding(options.statusDetailsKeybinding, "status-details", function () {
-    options.statusDetails = !options.statusDetails;
-    if (lastStatus) {
-        drawStatus(lastStatus);
-    }
-    else {
-        showFeedback("Progress", options.statusDetails ? "Detailed" : "Compact");
-    }
-});
+function toggleDetails() {
+    if (manager)
+        manager.close();
+    else
+        openManager();
+}
+mp.add_key_binding(options.statusDetailsKeybinding, "status-details", toggleDetails);
 mp.add_key_binding(options.keybinding1, "pwebm-encode1", function () {
     return encode(options.params1);
 });
 mp.add_key_binding(options.keybinding2, "pwebm-encode2", function () {
     return encode(options.params2);
 });
+mp.add_key_binding(options.queueKeybinding || undefined, "queue", toggleDetails);

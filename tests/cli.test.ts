@@ -762,6 +762,49 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
     });
   }, 20_000);
 
+  test("mpv reports invalid action JSON before connecting without echoing input", () => {
+    for (const args of [["private"], ['{"action":"private"}'], ["{}", "private"]]) {
+      const result = pwebm("--mpv-queue", ...args);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toMatch(/--mpv-queue.*JSON/);
+      expect(result.stderr).not.toContain("private");
+    }
+    expect(pwebm("--mpv-queue").stderr).toContain("No current main instance running");
+  });
+
+  test("mpv sees a structured live queue separate from status", async () => {
+    await withQueue(holdQueue(), async () => {
+      expect(pwebm("-i", "missing.mkv", "never.webm").status).toBe(0);
+      const result = pwebm("--mpv-queue");
+      expect(result.status, result.stderr).toBe(0);
+      expect(JSON.parse(result.stdout)).toEqual({
+        session: expect.any(String), paused: false,
+        progress: { stage: "FIRST-PASS", current: 1, total: 2, tries: 1 },
+        requests: [
+          { id: 1, active: true, label: "active.webm", ranges: ["0 – 1"] },
+          { id: 2, active: false, label: "never.webm", ranges: [] },
+        ],
+      });
+    });
+  }, 20_000);
+
+  test("mpv actions require the same queue and request state", async () => {
+    await withQueue(holdQueue(), async () => {
+      expect(pwebm("-i", "missing.mkv", "never.webm").status).toBe(0);
+      const { session } = JSON.parse(pwebm("--mpv-queue").stdout);
+      const action = (data: object) => pwebm("--mpv-queue", JSON.stringify({ session, ...data }));
+      expect(action({ action: "--cancel", id: 1, active: false }).status).toBe(1);
+      expect(action({ action: "--cancel", id: 2, active: false, session: crypto.randomUUID() }).status).toBe(1);
+      expect(action({ action: "--pause-queue" }).status).toBe(0);
+      expect(action({ action: "--pause-queue" }).status).toBe(1);
+      expect(action({ action: "--prioritize", id: 2, active: false }).status).toBe(0);
+      expect(action({ action: "--cancel", id: 2, active: false }).status).toBe(0);
+      expect(pwebm("--queue").stdout).toContain("#1  encoding");
+      expect(pwebm("--queue").stdout).not.toContain("#2");
+      expect(action({ action: "--resume-queue" }).status).toBe(0);
+    });
+  }, 20_000);
+
   test("queue hides credentials and query strings in remote input names", async () => {
     const main = holdQueue();
     await withQueue(main, async () => {

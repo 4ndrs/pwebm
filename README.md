@@ -65,6 +65,9 @@ for an MKV. You can keep watching while pwebm encodes.
 
 With pwebm 1.4.0 or later, press **Ctrl+S** during an encode to show the
 [draggable progress panel](mpv/README.md#queue-overlay).
+With the current helper, click the expand button or press **Ctrl+Shift+S**
+to [manage the live queue](mpv/README.md#manage-the-live-queue) during playback.
+Set `queueKeybinding=ctrl+g` for an additional shortcut.
 Starting with 1.5.0, a capsule briefly shows the new setting when you
 toggle progress or press **Ctrl+V** to toggle subtitle burning.
 
@@ -86,6 +89,7 @@ If you omit the output file, pwebm generates a name from the Unix timestamp in m
 | `-v`, `--version` | Show the version and exit. |
 | `-kill` | Stop the active encode and discard pending requests. |
 | `--mpv-bridge` | Print the bundled bridge path for the [mpv helper](mpv/README.md#installation), or nothing when unavailable. |
+| `--mpv-queue [JSON]` | Read a live queue snapshot or apply a guarded action from the mpv helper. |
 | `-status` | Print the [queue status](#queue-status) as JSON and exit. |
 | `--history` | List [encoding history](#encoding-history), newest first. |
 | `--show ID` | Inspect a saved result by history ID. |

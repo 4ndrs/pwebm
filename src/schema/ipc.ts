@@ -46,6 +46,25 @@ export const QueueCommand = z.union([
 ]);
 export type QueueCommand = z.infer<typeof QueueCommand>;
 
+// A distinct message type prevents older servers stripping the guard fields.
+export const LiveAction = z.union([
+  z.strictObject({ session: z.uuid(), action: z.enum(["--pause-queue", "--resume-queue"]) }),
+  z.strictObject({ session: z.uuid(), action: RequestAction, id: z.int().positive(), active: z.boolean() }),
+]);
+export type LiveAction = z.infer<typeof LiveAction>;
+const LiveRequest = z.object({ type: z.literal("live-queue"), data: LiveAction.optional() });
+const LiveResponse = z.object({
+  type: z.literal("live-queue"),
+  success: z.literal(true),
+  data: z.object({
+    session: z.uuid(),
+    paused: z.boolean(),
+    progress: StatusSchema,
+    requests: z.array(z.object({ id: z.int().positive(), active: z.boolean(), label: z.string(), ranges: z.array(z.string()) })),
+  }),
+});
+export type LiveQueue = z.infer<typeof LiveResponse>["data"];
+
 const QueueRequest = z.object({ type: z.literal("queue"), data: QueueCommand });
 const QueueResponse = z.object({
   type: z.literal("queue"),
@@ -53,8 +72,10 @@ const QueueResponse = z.object({
   message: z.string(),
 });
 
-export const IPCSchema = z.union([SubscribeRequest, QueueRequest, KillRequest, StatusRequest, EnqueueRequest]);
-export const ResponseSchema = z.union([QueueResponse, SimpleResponse, StatusResponse]);
+export const IPCSchema = z.union([LiveRequest, SubscribeRequest, QueueRequest, KillRequest, StatusRequest, EnqueueRequest]);
+export const ResponseSchema = z.union([
+  z.object({ type: z.literal("live-queue"), success: z.literal(false) }),
+  LiveResponse, QueueResponse, SimpleResponse, StatusResponse]);
 
 export type IPCSchema = z.infer<typeof IPCSchema>;
 export type ResponseSchema = z.infer<typeof ResponseSchema>;

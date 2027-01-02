@@ -192,6 +192,15 @@ async function checkListener(output: string) {
     assert.deepEqual(JSON.parse(status.stdout), {
       stage: "FIRST-PASS", current: 1, total: 2, tries: 1,
     });
+    helper.press("ctrl+shift+s");
+    const detail = helper.calls.at(-1)!.args;
+    assert.deepEqual(detail, ["pwebm", "--mpv-queue"]);
+    helper.respond(run([...bun, ...detail.slice(1)]).stdout);
+    assert.match(helper.overlays.at(-1)!, /Pass 1 of 2/);
+    assert.match(helper.overlays.at(-1)!, /1 waiting/);
+    assert.match(helper.overlays.at(-1)!, /NEXT/);
+    assert.doesNotMatch(helper.overlays.at(-1)!, /[0-9]+%/);
+    helper.press("ESC");
     release.resolve();
     assert.equal(await main.exited, 0, await errors);
     assert.equal(await errors, "");

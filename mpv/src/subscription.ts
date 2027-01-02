@@ -52,7 +52,7 @@ const receiveStatus = (id: unknown, event: unknown, line: unknown) => {
       return;
     }
     const monitored = !!lastStatus;
-    unregisterStatusChecker();
+    unregisterStatusChecker(true);
     if (monitored) showFeedback("Encoding queue", "Ended");
     return;
   }

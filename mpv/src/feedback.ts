@@ -20,7 +20,7 @@ const showFeedback = (title: FeedbackTitle, value: FeedbackValue) => {
   const box = (x: number, y: number, w: number, h: number, r: number, fill: string,
     alpha = "00", blur = 0) =>
     add(x, y, fill, "\\an7\\alpha&H" + alpha + "&\\blur" + blur + "\\p4}" +
-      roundedBox(w, h, r, true));
+      roundedBox(w, h, r));
 
   box(2, 5, width - 4, 56, 28, "150D06", "94", 10);
   box(0, 0, width, 56, 28, ink, "0C");

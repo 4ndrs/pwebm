@@ -1,11 +1,12 @@
 import { SOCKET_FILE } from "./constants";
-import { ResponseSchema, type IPCSchema } from "../schema/ipc";
+import { ResponseSchema, type LiveQueue, type IPCSchema } from "../schema/ipc";
 import type { StatusSchema } from "../schema/status";
 
+function sendMessage(message: Extract<IPCSchema, { type: "live-queue" }>): Promise<LiveQueue>;
 function sendMessage(message: Extract<IPCSchema, { type: "queue" }>): Promise<string>;
 function sendMessage(message: Extract<IPCSchema, { type: "status" }>): Promise<StatusSchema>;
 function sendMessage(message: Extract<IPCSchema, { type: "enqueue" | "retry" | "kill" }>): Promise<void>;
-async function sendMessage(message: IPCSchema): Promise<string | StatusSchema | void> {
+async function sendMessage(message: IPCSchema): Promise<LiveQueue | string | StatusSchema | void> {
   const chunks: Buffer[] = [];
   const closed = Promise.withResolvers<void>();
   try {
@@ -39,7 +40,7 @@ async function sendMessage(message: IPCSchema): Promise<string | StatusSchema | 
     return reply.message;
   }
   if (!reply.success) throw new Error("Queue request failed");
-  if (reply.type === "status") return reply.data;
+  if (reply.type === "live-queue" || reply.type === "status") return reply.data;
 }
 
 export const ipcClient = { sendMessage };

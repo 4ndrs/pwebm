@@ -12,7 +12,7 @@ import {
 import { HistoryCommand, HistoryId } from "./schema/history";
 import { safeText } from "./terminal";
 import { config } from "./config";
-import { QueueAction, QueueCommand, RequestAction } from "./schema/ipc";
+import { LiveAction, QueueAction, QueueCommand, RequestAction } from "./schema/ipc";
 import { ipcClient } from "./ipc/client";
 import { ArgsSchema } from "./schema/args";
 
@@ -63,6 +63,7 @@ Options:
   -v, --version              Show version information
   -kill                      Terminate the running ${CLI_NAME} instance, if there is any
   --mpv-bridge               Print the bundled mpv bridge path when supported
+  --mpv-queue [JSON]         Read the live queue or send a guarded action from the mpv helper
   --queue                    List active and waiting requests with IDs
   --pause-queue              Finish the current request and hold waiting requests
   --resume-queue             Resume a paused queue
@@ -143,6 +144,25 @@ if (argv.length === 1 && argv[0] === "--mpv-bridge") {
     } catch {
       // A copy without executable permissions can still use -status.
     }
+  }
+  process.exit();
+}
+
+if (argv[0] === "--mpv-queue") {
+  let data: LiveAction | undefined;
+  try {
+    if (argv.length > 2) throw new Error("Invalid queue request");
+    if (argv.length === 2) data = LiveAction.parse(JSON.parse(argv[1]));
+  } catch {
+    console.error("Usage: pwebm --mpv-queue [JSON] (expected a guarded queue action)");
+    process.exit(1);
+  }
+  try {
+    console.info(JSON.stringify(await ipcClient.sendMessage({ type: "live-queue", data })));
+  } catch (error) {
+    console.error(error instanceof Error && "code" in error && error.code === "ENOENT"
+      ? "No current main instance running" : "Queue unavailable");
+    process.exit(1);
   }
   process.exit();
 }

@@ -23,9 +23,37 @@ const pointer = () => {
   return { x: pos.x / frame.scaleX, y: pos.y / frame.scaleY };
 };
 
+type PanelTarget = { key: string; x: number; y: number; w: number; h: number; run: (pressedAt: number) => void };
+let targets: PanelTarget[] = [];
+let pressed: { key: string; at: number } | undefined;
+let hovered: string | undefined;
+
+function redrawPanel() {
+  if (manager) manager.draw();
+  else if (lastStatus) drawStatus(lastStatus);
+}
+
+function hit(pos: Point) {
+  if (!frame) return;
+  const x = pos.x - frame.left;
+  const y = pos.y - frame.top;
+  for (const target of targets) {
+    if (x >= target.x && x < target.x + target.w && y >= target.y && y < target.y + target.h)
+      return target;
+  }
+}
+
 const followPointer = () => {
   const pos = pointer();
-  if (!pos || !grab || !frame || !placement || !lastStatus) return;
+  if (!pos || !frame || !placement) return;
+  if (!grab) {
+    const key = hit(pos)?.key;
+    if (key !== hovered) {
+      hovered = key;
+      redrawPanel();
+    }
+    return;
+  }
   // Store fractions of the available space, so placement survives resizing.
   const fraction = (distance: number, travel: number, fallback: number) =>
     travel ? Math.max(0, Math.min(1, distance / travel)) : fallback;
@@ -33,11 +61,11 @@ const followPointer = () => {
     x: fraction(pos.x - grab.x - margin, frame.travelX, placement.x),
     y: fraction(pos.y - grab.y - margin, frame.travelY, placement.y),
   };
-  drawStatus(lastStatus);
+  redrawPanel();
 };
 
 const stopDragging = () => {
-  if (grab) mp.unobserve_property(followPointer);
+  pressed = undefined;
   grab = undefined;
 };
 
@@ -62,11 +90,11 @@ const snapToEdges = () => {
   const start = mp.get_time();
   const step = () => {
     snapTimer = undefined;
-    if (!lastStatus || !frame) return;
+    if (!frame) return;
     const t = (mp.get_time() - start) * 40;
     const remaining = t < 6.4 ? (1 + t) * Math.exp(-t) : 0;
     placement = { x: x + (from.x - x) * remaining, y: y + (from.y - y) * remaining };
-    drawStatus(lastStatus);
+    redrawPanel();
     if (remaining && frame) snapTimer = setTimeout(step, 16);
   };
   snapTimer = setTimeout(step, 16);
@@ -81,8 +109,15 @@ const panelButton = (event: mp.UserInputCommand & { canceled?: boolean }) => {
     const pos = pointer();
     if (!pos || !frame || grab) return;
     cancelSnap();
-    grab = { x: pos.x - frame.left, y: pos.y - frame.top };
-    mp.observe_property("mouse-pos", "native", followPointer);
+    const target = hit(pos);
+    pressed = target && { key: target.key, at: mp.get_time() };
+    if (!pressed && (!manager || pos.y - frame.top < 40)) grab = { x: pos.x - frame.left, y: pos.y - frame.top };
+  } else if (event.event === "up" && pressed) {
+    const pos = pointer();
+    const target = pos && hit(pos);
+    const { key, at } = pressed;
+    pressed = undefined;
+    if (target && key === target.key) target.run(at);
   } else if (event.event === "up" && grab) {
     followPointer();
     stopDragging();
@@ -93,7 +128,12 @@ const panelButton = (event: mp.UserInputCommand & { canceled?: boolean }) => {
 const disablePanelInput = () => {
   cancelSnap();
   stopDragging();
-  if (frame) mp.commandv("disable-section", section);
+  if (frame) {
+    mp.unobserve_property(followPointer);
+    mp.commandv("disable-section", section);
+  }
+  targets = [];
+  hovered = undefined;
   frame = undefined;
 };
 
@@ -128,7 +168,10 @@ const panelPosition = (
     setMouseArea(section, Math.round(left * scaleX), Math.round(top * scaleY),
       Math.round((left + width) * scaleX), Math.round((top + height) * scaleY));
     frame = { left, top, travelX, travelY, scaleX, scaleY };
-    if (enable) mp.commandv("enable-section", section);
+    if (enable) {
+      mp.commandv("enable-section", section);
+      mp.observe_property("mouse-pos", "native", followPointer);
+    }
   }
   return { left, top };
 };
