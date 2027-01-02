@@ -15,12 +15,12 @@ const StatusRequest = z.object({
 });
 
 const EnqueueRequest = z.object({
-  type: z.literal("enqueue"),
+  type: z.enum(["enqueue", "retry"]),
   data: ArgsSchema,
-});
+}).refine(({ type, data }) => (type === "retry") === !!data.retry);
 
 const SimpleResponse = z.object({
-  type: z.union([z.literal("enqueue"), z.literal("kill")]),
+  type: z.enum(["enqueue", "retry", "kill"]),
   success: z.boolean(),
 });
 

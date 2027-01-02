@@ -206,6 +206,11 @@ async function checkListener(output: string) {
     assert.ok(history[1].includes("completed  " + output + "  "));
     assert.ok(history[2].includes("cancelled  remove.webm"));
     assert.ok(history.at(-1)!.includes("failed  bad.webm"));
+    const id = /^#(\d+)/.exec(history[0])![1];
+    const retry = "retry " + queued;
+    run([...bun, "--retry", id, "--size-limit", "1", retry]);
+    verifyVideo(retry);
+    assert.ok(run([...bun, "--show", String(Number(id) + 1)]).stdout.includes("Retry of  #" + id));
     const lines = await progress;
     assert.doesNotMatch(lines, /\x1b|━/);
     assert.match(lines, /Encoding 1 of 2: Processing the first pass\r?\n/);

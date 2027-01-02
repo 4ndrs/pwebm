@@ -3,6 +3,7 @@ import {
   chmodSync,
   constants,
   lstatSync,
+  linkSync,
   mkdtempSync,
   realpathSync,
   renameSync,
@@ -12,7 +13,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { CLI_NAME } from "./constants";
-import { TEMP_PATH } from "./paths";
+import { fromCwd, hasProtocol, TEMP_PATH } from "./paths";
 import { EncodingError } from "./encoding-error";
 import { logger } from "./logger";
 import type { ArgsSchema } from "./schema/args";
@@ -53,40 +54,44 @@ export function createPassLogs() {
 }
 
 // Return undefined for destinations that require direct FFmpeg output.
-export function stageWebmOutput(
+export function stageOutput(
   file: string,
-  { cwd, inputs, subs, sizeLimit }: ArgsSchema,
+  { cwd, inputs, subs, sizeLimit, retry }: ArgsSchema,
   duration: number | undefined,
+  extension = ".webm",
 ) {
   try {
-    // Let the filesystem follow symlinks before interpreting any ".." segments.
-    const fromCwd = (name: string) =>
-      path.isAbsolute(name) ? name : cwd + path.sep + name;
     const protectInput = (existing: Stats, input: string) => {
-      const source = statSync(fromCwd(input), { throwIfNoEntry: false });
+      const source = statSync(fromCwd(input, cwd), { throwIfNoEntry: false });
       if (source?.dev === existing.dev && source.ino === existing.ino) {
         throw new EncodingError(`Output would overwrite an input: ${file}`, "Output would overwrite an input");
       }
     };
 
+    if (retry && !path.isAbsolute(file)) {
+      throw new EncodingError("Retry requires a local destination", "Invalid retry destination");
+    }
     const fileProtocol = file.startsWith("file:");
-    const protocol = !path.isAbsolute(file) && /^[a-z][a-z0-9+.-]*:/i.test(file);
+    const protocol = hasProtocol(file);
     const stageProtocol = fileProtocol && sizeLimit > 0 && duration !== undefined;
     if (file === "-" || (protocol && !stageProtocol)) {
       // FFmpeg cannot detect a collision with a file opened by the subtitle filter.
       if (fileProtocol && typeof subs === "string") {
-        const existing = statSync(fromCwd(file.slice(5)), { throwIfNoEntry: false });
+        const existing = statSync(fromCwd(file.slice(5), cwd), { throwIfNoEntry: false });
         if (existing) protectInput(existing, subs);
       }
       return;
     }
 
-    const requested = fromCwd(fileProtocol ? file.slice(5) : file);
+    const requested = fromCwd(fileProtocol ? file.slice(5) : file, cwd);
     // basename would strip a directory separator and allow replacing a dangling link.
     if (requested.endsWith("/") || requested.endsWith(path.sep)) {
       throw new EncodingError(`Expected an output filename, got a directory path: ${file}`, "Expected an output filename");
     }
     const entry = lstatSync(requested, { throwIfNoEntry: false });
+    if (retry && entry) {
+      throw new EncodingError("Retry output already exists. Supply a new filename.", "Output already exists");
+    }
     const destination = entry
       ? realpathSync.native(requested)
       : path.join(realpathSync.native(path.dirname(requested)), path.basename(requested));
@@ -104,9 +109,9 @@ export function stageWebmOutput(
       accessSync(destination, constants.W_OK);
     }
 
-    // Use the same filesystem so a single rename publishes the completed file.
+    // Stage on the destination filesystem for atomic publication.
     const output = temporaryDirectory(path.join(path.dirname(destination), ".pwebm-"));
-    const staged = path.join(output.directory, "output.webm");
+    const staged = path.join(output.directory, "output" + extension);
 
     return {
       file: staged,
@@ -122,11 +127,13 @@ export function stageWebmOutput(
           if (existing) {
             chmodSync(staged, existing.mode & 0o777);
           }
-          renameSync(staged, destination);
+          // A retry must never replace a file created while FFmpeg was running.
+          if (retry) linkSync(staged, destination);
+          else renameSync(staged, destination);
         } catch (error) {
           throw new EncodingError(`Could not publish ${file}: ${error}`, "Could not publish output");
         }
-        logger.info(`Saved WebM to ${destination}`);
+        logger.info(`Saved ${retry ? "retry" : "WebM"} to ${destination}`);
       },
       [Symbol.dispose]: output.dispose,
     };

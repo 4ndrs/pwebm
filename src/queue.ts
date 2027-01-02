@@ -1,3 +1,4 @@
+import { checkSources, captureSources } from "./retry";
 import { seekRange } from "./request";
 import { status } from "./status";
 import type { QueueCommand } from "./schema/ipc";
@@ -103,8 +104,10 @@ const processQueue = async () => {
 
     const current = store.queue.shift()!;
     store.active = current;
+    current.sources = captureSources(current.args);
     current.started = performance.now();
     try {
+      if (current.args.retry) checkSources(current.args, current.args.retry.sources);
       const outcome = await ffmpeg.encode(current.args);
       if (!store.abort) recordHistory(current, outcome);
     } catch (error) {

@@ -1,6 +1,6 @@
 import { videoEncoder, isWebm } from "./request";
 import { EncodingError } from "./encoding-error";
-import { createPassLogs, stageWebmOutput } from "./webm-output";
+import { createPassLogs, stageOutput } from "./webm-output";
 import { interactive } from "./terminal";
 import { queue } from "./queue";
 import { status } from "./status";
@@ -107,6 +107,7 @@ const encodeRequest = async (args: ArgsSchema) => {
     // -progress. Measure the first output video's timestamps instead.
     const videoClock = ffmpeg.hasMuxStats && args.output?.startTime && duration !== undefined &&
       !extraParams.some(arg => arg === "-progress" || arg.startsWith("-stats_mux_pre"));
+    using output = args.retry ? stageOutput(outFile, args, duration, path.extname(outFile)) : undefined;
     const cmd = [
       "ffmpeg",
       "-hide_banner",
@@ -127,7 +128,7 @@ const encodeRequest = async (args: ArgsSchema) => {
       "-preset",
       "veryslow", // veryslow is used here as the preset, can be changed with extra params which takes precedence
       ...extraParams,
-      outFile,
+      output?.file ?? outFile,
       "-y",
     ];
 
@@ -139,6 +140,7 @@ const encodeRequest = async (args: ArgsSchema) => {
       return;
     }
 
+    output?.publish();
     queue.done();
     status.updateSinglePass(100);
 
@@ -214,7 +216,7 @@ const encodeRequest = async (args: ArgsSchema) => {
     "-1",
   ];
 
-  using output = stageWebmOutput(outFile, args, duration);
+  using output = stageOutput(outFile, args, duration);
   if (!output && args.sizeLimit > 0) {
     throw new EncodingError(
       "Cannot verify the complete WebM size on direct output. " +

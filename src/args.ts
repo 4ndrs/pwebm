@@ -9,7 +9,7 @@ import {
   MAX_WEBM_ATTEMPTS,
 } from "./constants";
 
-import { HistoryCommand } from "./schema/history";
+import { HistoryCommand, HistoryId } from "./schema/history";
 import { safeText } from "./terminal";
 import { config } from "./config";
 import { QueueAction, QueueCommand, RequestAction } from "./schema/ipc";
@@ -40,6 +40,7 @@ const RECOGNIZED_ARGS = [
   "--extra-params",
   "--video-path",
   "--no-log-file",
+  "--no-retry",
   "--no-history",
   "--progress-details",
 ];
@@ -69,7 +70,10 @@ Options:
   --prioritize ID            Move a waiting request to the front of the queue
   --history                  List recent encoding results, newest first
   --show ID                  Inspect one result by history ID
-  --clear-history            Delete all saved results and keep media files
+  --retry ID [options] [out] Queue a saved request again. Existing files are protected.
+                             Override --size-limit, -crf, -cpu-used or -deadline
+  --no-retry                 Keep a summary without saving paths and settings for retry
+  --clear-history            Delete all saved results and retry settings, keeping media
   --no-history               Skip saving a result for this request
   -status                    Show JSON status with the current request and queue total while encoding
   -i <input>                 The input file to encode
@@ -102,6 +106,7 @@ Options:
                              will be passed as is to ffmpeg
 
 Examples:
+  ${CLI_NAME} --retry 42 --size-limit 6 new.webm
   ${CLI_NAME} --progress-details -i input.mkv clip.webm
   ${CLI_NAME} -i "/tmp/Videos/nijinosaki.mkv" -ss 00:00:02.268 -to 00:00:10.310
   ${CLI_NAME} -i "/tmp/Videos/nijinosaki.mkv" --size-limit 6 -subs --extra-params -map 0:a -c:a libopus -b:a 128k`;
@@ -161,7 +166,13 @@ if (needsId || QueueAction.safeParse(argv[0]).success) {
   process.exit();
 }
 
-const rawArgs: Partial<ArgsSchema> = {};
+let rawArgs: Partial<ArgsSchema> = {};
+const retry = argv[0] === "--retry";
+const retryId = retry ? HistoryId.safeParse(argv[1]).data : undefined;
+if (retry && !retryId) {
+  console.error("Usage: pwebm --retry ID [options] [output]");
+  process.exit(1);
+}
 
 let skip = false;
 let isExtraParam = false;
@@ -169,7 +180,7 @@ let seeking: { startTime?: string; stopTime?: string } | undefined;
 
 const skipNext = () => (skip = true);
 
-for (let index = 0; index < argv.length; index++) {
+for (let index = retry ? 2 : 0; index < argv.length; index++) {
   const arg = argv[index];
 
   if (skip) {
@@ -180,6 +191,14 @@ for (let index = 0; index < argv.length; index++) {
   if (isExtraParam) {
     rawArgs.extraParams?.push(arg);
     continue;
+  }
+
+  if (retry && arg.startsWith("-") && ![
+    "-sl", "--size-limit", "-crf", "-deadline", "-cpu-used", "--progress-details",
+    "--no-history", "--no-log-file", "--no-retry",
+  ].includes(arg)) {
+    console.error(`Unsupported retry option: ${safeText(arg)}`);
+    process.exit(1);
   }
 
   if (arg.startsWith("-") && !RECOGNIZED_ARGS.includes(arg)) {
@@ -405,6 +424,11 @@ for (let index = 0; index < argv.length; index++) {
     continue;
   }
 
+  if (arg === "--no-retry") {
+    rawArgs.saveRetry = false;
+    continue;
+  }
+
   if (arg === "--no-history") {
     rawArgs.noHistory = true;
     continue;
@@ -523,6 +547,17 @@ if (seeking) {
   rawArgs.output = { ...rawArgs.output, ...seeking };
 
   seeking = undefined;
+}
+
+if (retryId) {
+  const { loadRetry } = await import("./history");
+  const { restoreRetry } = await import("./retry");
+  try {
+    rawArgs = restoreRetry(retryId, loadRetry(retryId), rawArgs);
+  } catch (error) {
+    console.error(safeText(error instanceof Error ? error.message : "Could not retry request."));
+    process.exit(1);
+  }
 }
 
 if (!rawArgs.inputs) {
