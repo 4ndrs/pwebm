@@ -33,6 +33,27 @@ The option list must include every flag and alias in `pwebm --help`.
 When adding an option, update [the completion](../completions/_pwebm)
 and check whether it applies to a new encode, a retry or a standalone command.
 
+## Queue recovery
+
+Run `bun test tests/cli.test.ts -t recovery`. The tests use isolated FFprobe
+and FFmpeg wrappers to hold local clips at known points. They kill only the
+test process, start a fresh CLI and check the queue, history and media.
+Coverage includes generated filenames, priority and pause, simultaneous
+restore attempts, late IPC submissions, collisions, changed inputs, deliberate
+stops, opt-outs and damaged or shared storage. The MKV cases check changed
+symbolic links and targets. Isolated Bun preloads simulate missing hard-link
+support before encoding and a directory sync failure after publication.
+These checks do not simulate a physical power loss. The private fixture directory
+also contains any staging files left by a forced exit.
+
+For a manual check, use a temporary home, working directory and TMPDIR for
+every command. Queue a short clip behind a long local encode, pause and
+terminate just that test main instance with SIGKILL. Run `pwebm --recovery`
+and check the interrupted and waiting names. Start `pwebm --restore-queue`,
+verify the pause, resume from a second isolated shell and check both outputs.
+Repeat inspection and verify there is no work left. Never point a test at a
+personal queue.
+
 ## Encoding history
 
 Run `bun test tests/cli.test.ts -t history`. These checks use fresh processes

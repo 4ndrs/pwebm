@@ -1,11 +1,12 @@
+import { claimQueue } from "./recovery";
 import { ffmpeg } from "./ffmpeg";
 import { queue } from "./queue";
 import { logger } from "./logger";
 import { CLI_NAME } from "./constants";
 import { cleanExit } from "./utils";
 import { ipcServer } from "./ipc/server";
-import { ipcClient } from "./ipc/client";
-import { parsedArgs } from "./args";
+import { ipcClient, requireIdle } from "./ipc/client";
+import { parsedArgs, recovered, restoring } from "./args";
 
 const argv = Bun.argv.slice(2);
 
@@ -38,7 +39,7 @@ process.on("uncaughtException", (error) => {
 
   logger.error("Uncaught exception: " + message);
 
-  cleanExit(1);
+  cleanExit(1, true);
 });
 
 process.on("unhandledRejection", (reason) => {
@@ -54,7 +55,7 @@ process.on("unhandledRejection", (reason) => {
 
   logger.error("Unhandled rejection: " + message);
 
-  cleanExit(1);
+  cleanExit(1, true);
 });
 
 // let's check if ffmpeg and ffprobe are available before encoding anything
@@ -91,30 +92,41 @@ try {
   process.exit(1);
 }
 
-try {
-  // try sending the args to the running process if there is one
-  await ipcClient.sendMessage({
-    // Older queues must reject retries rather than ignore their output protections.
-    type: parsedArgs.retry ? "retry" : "enqueue",
-    data: parsedArgs,
-  });
-
-  logger.info("Sent the encoding parameters to the already running instance", {
-    logToConsole: true,
-  });
-} catch (error) {
-  if (parsedArgs.retry && !(error instanceof Error && "code" in error &&
-      (error.code === "ENOENT" || error.code === "ECONNREFUSED"))) {
-    logger.error("Could not confirm retry with the running queue. Check its version and queue before retrying.");
-    process.exit(1);
+async function startQueue() {
+  if (restoring) {
+    await requireIdle(true);
+  } else {
+    try {
+      await ipcClient.sendMessage({
+        // Older queues must reject retries rather than ignore their output protections.
+        type: parsedArgs.retry ? "retry" : "enqueue",
+        data: parsedArgs,
+      });
+      logger.info("Sent the encoding parameters to the already running instance", {
+        logToConsole: true,
+      });
+      return;
+    } catch (error) {
+      // A lost acknowledgement can mean the request is already in the queue.
+      if (!(error instanceof Error && "code" in error &&
+          (error.code === "ENOENT" || error.code === "ECONNREFUSED"))) {
+        const action = parsedArgs.retry ? "retry" : "submission";
+        logger.error(`Could not confirm ${action} with the running queue. Check its version and queue before retrying.`);
+        process.exit(1);
+      }
+      if (error.code === "ECONNREFUSED") await requireIdle(true);
+    }
   }
-  logger.warn("No running instance found, starting a new queue");
-
-  queue.push(parsedArgs);
 
   ipcServer.start();
-
+  if (restoring) queue.restore(recovered);
+  else if (!claimQueue() || !queue.push(parsedArgs)) {
+    ipcServer.stop();
+    logger.error("Another queue owns recovery. Check the running instance.");
+    process.exit(1);
+  }
   await queue.processQueue();
-
   ipcServer.stop();
 }
+
+await startQueue();

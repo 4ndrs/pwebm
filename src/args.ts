@@ -9,11 +9,12 @@ import {
   MAX_WEBM_ATTEMPTS,
 } from "./constants";
 
+import { RecoveryCommand } from "./schema/recovery";
 import { HistoryCommand, HistoryId } from "./schema/history";
 import { safeText } from "./terminal";
 import { config } from "./config";
 import { QueueAction, QueueCommand, RequestAction } from "./schema/ipc";
-import { ipcClient } from "./ipc/client";
+import { ipcClient, requireIdle } from "./ipc/client";
 import { ArgsSchema } from "./schema/args";
 
 const RECOGNIZED_ARGS = [
@@ -68,13 +69,16 @@ Options:
   --resume-queue             Resume a paused queue
   --cancel ID                Cancel one request, leaving the rest of the queue intact
   --prioritize ID            Move a waiting request to the front of the queue
+  --recovery                 List interrupted, waiting and blocked requests after a crash
+  --restore-queue            Restart safe unfinished requests from the beginning
+  --discard-recovery         Forget all unfinished requests without deleting media
   --history                  List recent encoding results, newest first
   --show ID                  Inspect one result by history ID
   --retry ID [options] [out] Queue a saved request again. Existing files are protected.
                              Override --size-limit, -crf, -cpu-used or -deadline
-  --no-retry                 Keep a summary without saving paths and settings for retry
+  --no-retry                 Keep a summary without saving retry or recovery settings
   --clear-history            Delete all saved results and retry settings, keeping media
-  --no-history               Skip saving a result for this request
+  --no-history               Skip history and recovery for this request
   -status                    Show JSON status with the current request and queue total while encoding
   -i <input>                 The input file to encode
   -ss <start_time>           The start time (same as ffmpeg's -ss)
@@ -98,8 +102,8 @@ Options:
   --video-path <path>        The video path where the video files are stored (default is ${config.videoPath})
                              this is overridden if the output file is specified
   --progress-details         Show codec and encoding settings above terminal progress
-  --no-log-file              Skip this process’s log and this request’s history
-                              Starting a queue this way disables both for the whole queue
+  --no-log-file              Skip this process’s log and this request’s history and recovery
+                              Starting a queue this way disables all three for the whole queue
   -ep, --extra-params <params>
                              The extra parameters to pass to ffmpeg, these will be appended making it
                              possible to override some defaults. This option has to be the last one, everything
@@ -123,6 +127,26 @@ const logInvalidNumber = (arg: string, value: number) =>
   );
 
 const argv = Bun.argv.slice(2);
+
+const recovery = RecoveryCommand.safeParse(argv[0]).data;
+export const restoring = recovery === "--restore-queue";
+export let recovered: import("./recovery").Recovered[] = [];
+if (recovery) {
+  if (argv.length !== 1) {
+    console.error("Usage: pwebm " + argv[0]);
+    process.exit(1);
+  }
+  const { recoveryCommand } = await import("./recovery");
+  try {
+    await requireIdle();
+    recovered = recoveryCommand(recovery);
+  } catch {
+    console.error("Could not access recovery. Check for a running queue or a damaged or non-private store.");
+    process.exit(1);
+  }
+  if (!restoring) process.exit();
+  if (!recovered.length) process.exit(1);
+}
 
 if (["--history", "--show", "--clear-history"].includes(argv[0])) {
   const command = HistoryCommand.safeParse(argv);
@@ -166,7 +190,7 @@ if (needsId || QueueAction.safeParse(argv[0]).success) {
   process.exit();
 }
 
-let rawArgs: Partial<ArgsSchema> = {};
+let rawArgs: Partial<ArgsSchema> = recovered[0]?.args ?? {};
 const retry = argv[0] === "--retry";
 const retryId = retry ? HistoryId.safeParse(argv[1]).data : undefined;
 if (retry && !retryId) {
@@ -180,7 +204,7 @@ let seeking: { startTime?: string; stopTime?: string } | undefined;
 
 const skipNext = () => (skip = true);
 
-for (let index = retry ? 2 : 0; index < argv.length; index++) {
+for (let index = retry ? 2 : restoring ? 1 : 0; index < argv.length; index++) {
   const arg = argv[index];
 
   if (skip) {
@@ -238,11 +262,7 @@ for (let index = retry ? 2 : 0; index < argv.length; index++) {
 
       console.info("Main instance successfully killed");
     } catch (error) {
-      if (
-        error instanceof Error &&
-        "code" in error &&
-        error.code !== "ENOENT"
-      ) {
+      if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
         console.error("Couldn't kill the main instance");
       }
 

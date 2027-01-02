@@ -1,3 +1,4 @@
+import { lstatSync, unlinkSync } from "node:fs";
 import { SOCKET_FILE } from "./constants";
 import { ResponseSchema, type IPCSchema } from "../schema/ipc";
 import type { StatusSchema } from "../schema/status";
@@ -40,6 +41,31 @@ async function sendMessage(message: IPCSchema): Promise<string | StatusSchema | 
   }
   if (!reply.success) throw new Error("Queue request failed");
   if (reply.type === "status") return reply.data;
+}
+
+// A forced exit can leave a Unix socket behind. Only remove the same
+// owned socket we just found refusing connections, never a regular file.
+export async function requireIdle(removeStale = false) {
+  const unix = process.platform !== "win32";
+  const before = unix && lstatSync(SOCKET_FILE, { throwIfNoEntry: false });
+  try {
+    const socket = await Bun.connect({ unix: SOCKET_FILE, socket: { data() {} } });
+    socket.end();
+  } catch (error) {
+    if (error instanceof Error && "code" in error) {
+      if (error.code === "ENOENT" || (!unix && error.code === "ECONNREFUSED")) return;
+      if (error.code === "ECONNREFUSED" && before && before.isSocket() &&
+          before.uid === process.getuid?.()) {
+        const after = lstatSync(SOCKET_FILE);
+        if (after.dev === before.dev && after.ino === before.ino) {
+          if (removeStale) unlinkSync(SOCKET_FILE);
+          return;
+        }
+      }
+    }
+    throw error;
+  }
+  throw new Error("Queue is running.");
 }
 
 export const ipcClient = { sendMessage };

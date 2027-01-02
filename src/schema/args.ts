@@ -46,6 +46,7 @@ export const ArgsSchema = ConfigSchema.merge(
     cpuUsed: ConfigSchema.shape.cpuUsed.default(config.cpuUsed),
     deadline: ConfigSchema.shape.deadline.default(config.deadline),
     progressDetails: ConfigSchema.shape.progressDetails.default(config.progressDetails),
+    saveQueue: ConfigSchema.shape.saveQueue.default(config.saveQueue),
     saveRetry: ConfigSchema.shape.saveRetry.default(config.saveRetry),
     historyLimit: ConfigSchema.shape.historyLimit.default(config.historyLimit),
     noLogFile: ConfigSchema.shape.noLogFile.default(config.noLogFile),

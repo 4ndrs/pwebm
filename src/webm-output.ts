@@ -1,19 +1,21 @@
-import {
+import fs, {
   accessSync,
   chmodSync,
+  closeSync,
+  openSync,
   constants,
   lstatSync,
-  linkSync,
   mkdtempSync,
   realpathSync,
   renameSync,
   rmSync,
   statSync,
+  unlinkSync,
   type Stats,
 } from "node:fs";
 import path from "node:path";
 import { CLI_NAME } from "./constants";
-import { fromCwd, hasProtocol, TEMP_PATH } from "./paths";
+import { fromCwd, hasProtocol, outputIdentity, TEMP_PATH } from "./paths";
 import { EncodingError } from "./encoding-error";
 import { logger } from "./logger";
 import type { ArgsSchema } from "./schema/args";
@@ -53,14 +55,48 @@ export function createPassLogs() {
   }
 }
 
+// The filesystem and recovery database cannot commit together. Once
+// publication starts, a failed flush must leave the saved marker in place.
+export class PublicationError extends EncodingError {}
+
+function syncPath(file: string, directory = false) {
+  if (directory && process.platform === "win32") return;
+  try {
+    const fd = openSync(file, directory ? constants.O_RDONLY : constants.O_WRONLY);
+    try {
+      fs.fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+  } catch (error) {
+    if (directory && error instanceof Error && "code" in error &&
+        ["EINVAL", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"].includes(String(error.code))) return;
+    throw new PublicationError(`Could not sync ${file}: ${error}`, "Could not sync output");
+  }
+}
+
+export function syncDirectOutput(file: string, cwd: string) {
+  try {
+    const destination = realpathSync.native(fromCwd(file, cwd));
+    if (!statSync(destination).isFile()) return;
+    syncPath(destination);
+    syncPath(path.dirname(destination), true);
+  } catch (error) {
+    if (error instanceof PublicationError) throw error;
+    throw new PublicationError(`Could not sync ${file}: ${error}`, "Could not sync output");
+  }
+}
+
 // Return undefined for destinations that require direct FFmpeg output.
 export function stageOutput(
   file: string,
   { cwd, inputs, subs, sizeLimit, retry }: ArgsSchema,
   duration: number | undefined,
-  extension = ".webm",
+  restored: boolean,
+  singlePass?: { extension: string; existing?: string },
 ) {
   try {
+    const replay = !!retry || restored;
     const protectInput = (existing: Stats, input: string) => {
       const source = statSync(fromCwd(input, cwd), { throwIfNoEntry: false });
       if (source?.dev === existing.dev && source.ino === existing.ino) {
@@ -68,7 +104,7 @@ export function stageOutput(
       }
     };
 
-    if (retry && !path.isAbsolute(file)) {
+    if (replay && !path.isAbsolute(file)) {
       throw new EncodingError("Retry requires a local destination", "Invalid retry destination");
     }
     const fileProtocol = file.startsWith("file:");
@@ -89,7 +125,13 @@ export function stageOutput(
       throw new EncodingError(`Expected an output filename, got a directory path: ${file}`, "Expected an output filename");
     }
     const entry = lstatSync(requested, { throwIfNoEntry: false });
-    if (retry && entry) {
+    // Keep direct FFmpeg writes for existing ordinary single-pass outputs.
+    // A new single-pass output must stay exclusive through publication.
+    if (entry && singlePass && !replay) {
+      if (singlePass.existing && singlePass.existing === outputIdentity(requested)) return;
+      throw new PublicationError("Output appeared or changed while waiting. Choose another filename.", "Output appeared or changed");
+    }
+    if (replay && entry) {
       throw new EncodingError("Retry output already exists. Supply a new filename.", "Output already exists");
     }
     const destination = entry
@@ -111,7 +153,27 @@ export function stageOutput(
 
     // Stage on the destination filesystem for atomic publication.
     const output = temporaryDirectory(path.join(path.dirname(destination), ".pwebm-"));
-    const staged = path.join(output.directory, "output" + extension);
+    const staged = path.join(output.directory, "output" + (singlePass?.extension ?? ".webm"));
+    const exclusive = replay || !!singlePass;
+    if (exclusive) {
+      // Detect unsupported filesystems before encoding. Only the final
+      // link to the destination can protect against a late arrival.
+      const probe = path.join(output.directory, "probe");
+      const link = path.join(output.directory, "probe-link");
+      try {
+        closeSync(openSync(probe, "wx", 0o600));
+        fs.linkSync(probe, link);
+        unlinkSync(link);
+        unlinkSync(probe);
+      } catch (error) {
+        output.dispose();
+        const Failure = restored ? PublicationError : EncodingError;
+        throw new Failure(
+          `Could not verify hard links for ${file}. Choose a writable destination that supports hard links. ${error}`,
+          "Could not verify hard links",
+        );
+      }
+    }
 
     return {
       file: staged,
@@ -122,18 +184,20 @@ export function stageOutput(
           throw new EncodingError(`Could not check the size of ${file}: ${error}`, "Could not measure output size");
         }
       },
-      publish() {
+      publish(durable: boolean) {
         try {
           if (existing) {
             chmodSync(staged, existing.mode & 0o777);
           }
-          // A retry must never replace a file created while FFmpeg was running.
-          if (retry) linkSync(staged, destination);
+          if (durable) syncPath(staged);
+          if (exclusive) fs.linkSync(staged, destination);
           else renameSync(staged, destination);
+          if (durable) syncPath(path.dirname(destination), true);
         } catch (error) {
-          throw new EncodingError(`Could not publish ${file}: ${error}`, "Could not publish output");
+          if (error instanceof PublicationError) throw error;
+          throw new PublicationError(`Could not publish ${file}: ${error}`, "Could not publish output");
         }
-        logger.info(`Saved ${retry ? "retry" : "WebM"} to ${destination}`);
+        logger.info(`Saved ${retry ? "retry" : "output"} to ${destination}`);
       },
       [Symbol.dispose]: output.dispose,
     };

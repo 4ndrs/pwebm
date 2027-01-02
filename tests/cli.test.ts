@@ -11,6 +11,7 @@ import {
   readFileSync,
   readlinkSync,
   readdirSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -638,6 +639,607 @@ describe.skipIf(process.platform === "win32")("pwebm CLI", () => {
       { ...sandbox(), stdout: "ignore", stderr: "pipe" },
     );
   }
+
+  // Hold a regular, recoverable input before FFprobe reads it. The wrapper
+  // exits on its own when a forced exit leaves it orphaned.
+  function heldEncode(...args: string[]) {
+    writeFileSync(join(home, "ffprobe"), `#!/bin/sh
+if [ "$2" != -version ]; then
+  parent=$PPID
+  touch ready
+  while [ ! -f release ]; do
+    [ -d "$HOME" ] && kill -0 "$parent" 2>/dev/null || exit 1
+    sleep 0.02
+  done
+fi
+exec "$PROBE" "$@"
+`, { mode: 0o700 });
+    const { cwd, env } = sandbox();
+    return Bun.spawn([process.execPath, cli, ...args], {
+      cwd, env: { ...env, PATH: `${home}:${env.PATH}`, PROBE: Bun.which("ffprobe")! },
+      stdout: "pipe", stderr: "pipe",
+    });
+  }
+
+  test("recovery lists interrupted and waiting clips after a forced exit", async () => {
+    createInput();
+    const main = heldEncode("-i", "input.mkv", "first.webm");
+    await withQueue(main, async () => {
+      expect(pwebm("-i", "input.mkv", "next.webm").status).toBe(0);
+      main.kill("SIGKILL");
+    });
+    const result = pwebm("--recovery");
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toMatch(/interrupted +first.webm.*\n.*waiting +next.webm/);
+    expect(pwebm("--history").stdout.trim()).toBe("No encoding history.");
+    expect(existsSync(join(home, "first.webm"))).toBe(false);
+  });
+
+  test("recovery restarts once with the same generated WebM and MKV filenames", async () => {
+    createInput();
+    const main = heldEncode("-i", "input.mkv", "--video-path", ".");
+    await withQueue(main, async () => {
+      expect(pwebm("-i", "input.mkv", "-c:v", "ffv1", "--video-path", ".").status).toBe(0);
+      expect(pwebm("--queue").stdout.match(/input.mkv/g)).toHaveLength(2);
+      main.kill("SIGKILL");
+    });
+    const files = pwebm("--recovery").stdout.match(/\d+\.(webm|mkv)/g);
+    expect(files).toHaveLength(2);
+    const restore = pwebm("--restore-queue");
+    expect(restore.status, restore.stderr).toBe(0);
+    expectVideo(files![0], "vp9");
+    expectVideo(files![1], "ffv1");
+    expect(pwebm("--recovery").stdout.trim()).toBe("No unfinished requests.");
+    expect(pwebm("--restore-queue").status).toBe(1);
+    expect(pwebm("--history").stdout.trim().split("\n")).toHaveLength(2);
+    expect(pwebm("--show", "1").stdout).not.toContain("Retry of");
+  });
+
+  test("recovery keeps priority and pause, skips cancelled clips and honors deliberate stops", async () => {
+    createInput();
+    const main = heldEncode("-i", "input.mkv", "first.webm");
+    await withQueue(main, async () => {
+      for (const name of ["second", "cancel", "priority"]) {
+        expect(pwebm("-i", "input.mkv", name + ".webm").status).toBe(0);
+      }
+      expect(pwebm("--pause-queue").status).toBe(0);
+      expect(pwebm("--prioritize", "4").status).toBe(0);
+      expect(pwebm("--cancel", "3").status).toBe(0);
+      main.kill("SIGKILL");
+    });
+    const listing = pwebm("--recovery").stdout;
+    expect(listing).toMatch(/paused.*\n.*first.webm.*\n.*priority.webm.*\n.*second.webm/);
+    expect(listing).not.toContain("cancel.webm");
+
+    const restored = heldEncode("--restore-queue");
+    await withQueue(restored, async () => {
+      await waitUntil(() => pwebm("--queue").stdout.includes("paused"));
+      expect(pwebm("--restore-queue").status).toBe(1);
+      expect(pwebm("--discard-recovery").status).toBe(1);
+      expect(JSON.parse(pwebm("-status").stdout)).toEqual({ stage: "IDLE" });
+      expect(pwebm("--resume-queue").status).toBe(0);
+      expect(pwebm("--cancel", "1").status).toBe(0);
+      expect(pwebm("-kill").status).toBe(0);
+      await restored.exited;
+    });
+    expect(pwebm("--recovery").stdout.trim()).toBe("No unfinished requests.");
+    expect(pwebm("--history").stdout.match(/cancelled/g)).toHaveLength(4);
+  }, 20_000);
+
+  async function waitUntil(check: () => boolean) {
+    const deadline = Date.now() + 4000;
+    while (!check()) {
+      if (Date.now() > deadline) throw new Error("Timed out waiting for queue");
+      await Bun.sleep(20);
+    }
+  }
+
+  test("recovery restores safe clips, keeps blocked work until discard and never replaces media", async () => {
+    createInput();
+    writeFileSync(join(home, "sub.srt"), "old");
+    const main = heldEncode("-i", "input.mkv", "taken.mkv", "-c:v", "ffv1");
+    await withQueue(main, async () => {
+      expect(pwebm("-i", "input.mkv", "--subs-file", "sub.srt", "changed.webm").status).toBe(0);
+      expect(pwebm("-i", "input.mkv", "ok.webm").status).toBe(0);
+      expect(pwebm("-i", "input.mkv", "ok.webm").status).toBe(0);
+      main.kill("SIGKILL");
+    });
+    writeFileSync(join(home, "taken.mkv"), "leave alone");
+    writeFileSync(join(home, "sub.srt"), "changed");
+    const result = pwebm("--restore-queue");
+    expect(result.stdout).toMatch(/taken.mkv.*already exists/);
+    expect(result.stdout).toMatch(/changed.webm.*changed/);
+    expect(result.stdout).toMatch(/ok.webm.*duplicate/i);
+    expectVideo("ok.webm", "vp9");
+    expect(readFileSync(join(home, "taken.mkv"), "utf8")).toBe("leave alone");
+    rmSync(join(home, "taken.mkv"));
+    expect(pwebm("--restore-queue").status).toBe(1);
+    expect(existsSync(join(home, "taken.mkv"))).toBe(false);
+    expect(pwebm("--recovery").stdout.match(/blocked/g)).toHaveLength(3);
+    expect(pwebm("--discard-recovery").status).toBe(0);
+    expect(pwebm("--recovery").stdout.trim()).toBe("No unfinished requests.");
+    expectVideo("ok.webm", "vp9");
+    expect(pwebm("--history").stdout.trim().split("\n")).toHaveLength(1);
+  });
+
+  test.each(["original", "restored"])("recovery protects %s MKV against late arrival", async kind => {
+    createInput();
+    const args = ["-i", "input.mkv", "-c:v", "ffv1", "late.mkv"];
+    if (kind === "restored") {
+      const main = heldEncode(...args);
+      await withQueue(main, async () => {
+        await waitUntil(() => existsSync(join(home, "ready")));
+        main.kill("SIGKILL");
+      });
+      writeFileSync(join(home, "release"), "");
+    }
+    writeFileSync(join(home, "ffmpeg"), `#!/bin/sh
+"$FFMPEG" "$@" || exit 1
+if [ "$2" != -version ]; then printf original > late.mkv; fi
+`, { mode: 0o700 });
+    const { env, cwd } = sandbox();
+    const cmd = kind === "restored" ? ["--restore-queue"] : args;
+    const result = spawnSync(process.execPath, [cli, ...cmd], {
+      cwd, env: { ...env, PATH: `${home}:${env.PATH}`, FFMPEG: Bun.which("ffmpeg")!, PROBE: Bun.which("ffprobe")! },
+      encoding: "utf8", timeout: 15_000,
+    });
+    expect(result.status, result.stderr).toBe(1);
+    expect(readFileSync(join(home, "late.mkv"), "utf8")).toBe("original");
+    rmSync(join(home, "late.mkv"));
+    expect(pwebm("--recovery").stdout).toMatch(/blocked +late.mkv/);
+    expect(pwebm("--restore-queue").status).toBe(1);
+    expect(readdirSync(home).filter(name => name.startsWith(".pwebm-"))).toEqual([]);
+  });
+
+  async function interruptPublishing(file: string) {
+    writeFileSync(join(home, "ffmpeg"), `#!/bin/sh
+"$FFMPEG" "$@" || exit 1
+[ "$2" != -version ] || exit 0
+parent=$PPID
+touch encoded
+while [ -d "$HOME" ] && kill -0 "$parent" 2>/dev/null; do sleep 0.02; done
+`, { mode: 0o700 });
+    const { env, cwd } = sandbox();
+    const main = Bun.spawn([process.execPath, cli, "-i", "input.mkv", "-c:v", "ffv1", file], {
+      cwd, env: { ...env, PATH: `${home}:${env.PATH}`, FFMPEG: Bun.which("ffmpeg")! },
+      stdout: "pipe", stderr: "pipe",
+    });
+    await withQueue(main, async () => {
+      await waitUntil(() => existsSync(join(home, "encoded")));
+      main.kill("SIGKILL");
+    });
+  }
+
+  test("recovery restarts an original MKV interrupted before publication", async () => {
+    createInput();
+    await interruptPublishing("clip.mkv");
+    expect(existsSync(join(home, "clip.mkv"))).toBe(false);
+    expect(pwebm("--restore-queue").status).toBe(0);
+    expectVideo("clip.mkv", "ffv1");
+  });
+
+  test("recovery serializes restores across socket directories and refuses live discard", async () => {
+    createInput();
+    const main = heldEncode("-i", "input.mkv", "one.webm");
+    await withQueue(main, async () => {
+      await waitUntil(() => existsSync(join(home, "ready")));
+      main.kill("SIGKILL");
+    });
+    rmSync(join(home, "ready"));
+    const first = heldEncode("--restore-queue");
+    await withQueue(first, async () => {
+      await waitUntil(() => existsSync(join(home, "ready")));
+      const tmp = join(home, "other");
+      mkdirSync(tmp);
+      for (const action of ["--restore-queue", "--discard-recovery"]) {
+        expect(run("env", "TMPDIR=" + tmp, process.execPath, cli, action).status).toBe(1);
+      }
+      writeFileSync(join(home, "release"), "");
+      expect(await first.exited).toBe(0);
+    });
+    expectVideo("one.webm", "vp9");
+    expect(pwebm("--history").stdout.trim().split("\n")).toHaveLength(1);
+  }, 20_000);
+
+  test("recovery respects each caller's privacy settings and excludes unsafe extra arguments", async () => {
+    createInput();
+    const main = heldEncode("--no-retry", "-i", "input.mkv", "first.webm");
+    await withQueue(main, async () => {
+      for (const flag of ["--no-log-file", "--no-history", "--no-retry"]) {
+        expect(pwebm(flag, "-i", "input.mkv", "private.webm").status).toBe(0);
+      }
+      expect(pwebm("-i", "input.mkv", "unsafe.webm", "-ep", "-metadata", "title=private").status).toBe(0);
+      for (const setting of ["saveQueue=false", "saveRetry=false", "historyLimit=0", "noLogFile=true"]) {
+        configure(setting);
+        expect(pwebm("-i", "input.mkv", "private.webm").status).toBe(0);
+      }
+      configure("");
+      expect(pwebm("-i", "input.mkv", "public.webm").status).toBe(0);
+      main.kill("SIGKILL");
+    });
+    expect(pwebm("--recovery").stdout.trim()).toMatch(/^waiting +public.webm$/);
+    expect(statSync(join(home, ".config/pwebm/recovery.sqlite")).mode & 0o077).toBe(0);
+  });
+
+  test("recovery refuses a damaged or shared store but normal encodes continue", () => {
+    createInput();
+    configure("");
+    const path = join(home, ".config/pwebm/recovery.sqlite");
+    writeFileSync(path, "damaged", { mode: 0o600 });
+    for (const mode of [0o600, 0o644]) {
+      chmodSync(path, mode);
+      const encoded = pwebm("-i", "input.mkv", "clip.webm");
+      expect(encoded.status, encoded.stderr).toBe(0);
+      expect(encoded.stderr).toContain("Could not save queue recovery");
+      for (const action of ["--recovery", "--restore-queue", "--discard-recovery"]) {
+        expect(pwebm(action).status).toBe(1);
+      }
+      expect(readFileSync(path, "utf8")).toBe("damaged");
+    }
+    expectVideo("clip.webm", "vp9");
+  });
+
+  test.each(["SIGINT", "SIGTERM", "SIGHUP"] as const)("recovery forgets a queue stopped with %s", async signal => {
+    createInput();
+    const main = heldEncode("-i", "input.mkv", "first.webm");
+    await withQueue(main, async () => {
+      expect(pwebm("-i", "input.mkv", "other.webm").status).toBe(0);
+      main.kill(signal);
+      await main.exited;
+    });
+    expect(pwebm("--recovery").stdout.trim()).toBe("No unfinished requests.");
+    expect(pwebm("--history").stdout.match(/cancelled/g)).toHaveLength(2);
+  });
+
+  test("recovery fails closed if the queue store loses its privacy during a run", async () => {
+    createInput();
+    const main = heldEncode("-i", "input.mkv", "first.webm");
+    await withQueue(main, async () => {
+      expect(pwebm("-i", "input.mkv", "second.webm").status).toBe(0);
+      const path = join(home, ".config/pwebm/recovery.sqlite");
+      chmodSync(path, 0o644);
+      try {
+        expect(pwebm("--cancel", "2").status).toBe(1);
+        expect(pwebm("-kill").status).toBe(1);
+        expect(pwebm("--queue").stdout).toContain("second.webm");
+        expect(pwebm("-i", "input.mkv", "third.webm").status).toBe(0);
+      } finally {
+        chmodSync(path, 0o600);
+      }
+      main.kill("SIGKILL");
+    });
+    const listing = pwebm("--recovery").stdout;
+    expect(listing).toContain("first.webm");
+    expect(listing).toContain("second.webm");
+    expect(listing).not.toContain("third.webm");
+  });
+
+  test("recovery treats a different SQLite file as unavailable and never mutates it", () => {
+    createInput();
+    configure("saveQueue = false");
+    expect(pwebm("-i", "input.mkv", "original.webm").status).toBe(0);
+    const path = join(home, ".config/pwebm/recovery.sqlite");
+    expect(existsSync(path)).toBe(false);
+    const unrelated = readFileSync(join(home, ".config/pwebm/history.sqlite"));
+    writeFileSync(path, unrelated, { mode: 0o600 });
+    expect(pwebm("--discard-recovery").status).toBe(1);
+    expect(readFileSync(path)).toEqual(unrelated);
+  });
+
+  test("recovery keeps ambiguous publication blocked after the destination is moved", async () => {
+    createInput();
+    writeFileSync(join(home, "existing.mkv"), "old");
+    await interruptPublishing("existing.mkv");
+    expectVideo("existing.mkv", "ffv1");
+    rmSync(join(home, "existing.mkv"));
+    expect(pwebm("--recovery").stdout).toMatch(/blocked +existing.mkv.*Publication interrupted/);
+    expect(pwebm("--restore-queue").status).toBe(1);
+    expect(existsSync(join(home, "existing.mkv"))).toBe(false);
+  });
+
+  test("recovery rechecks inputs when a paused retry resumes and leaves earlier history intact", async () => {
+    createInput();
+    expect(pwebm("-i", "input.mkv", "original.webm").status).toBe(0);
+    const main = heldEncode("--retry", "1", "retry.webm");
+    await withQueue(main, async () => {
+      expect(pwebm("--pause-queue").status).toBe(0);
+      main.kill("SIGKILL");
+    });
+    const restored = heldEncode("--restore-queue");
+    await withQueue(restored, async () => {
+      await waitUntil(() => pwebm("--queue").stdout.includes("paused"));
+      writeFileSync(join(home, "input.mkv"), "changed");
+      expect(pwebm("--resume-queue").status).toBe(0);
+      expect(await restored.exited).toBe(1);
+    });
+    expect(pwebm("--recovery").stdout).toMatch(/blocked +retry.webm.*changed/);
+    expect(existsSync(join(home, "retry.webm"))).toBe(false);
+    expect(pwebm("--history").stdout.trim().split("\n")).toHaveLength(1);
+  });
+
+  test("recovery excludes independent queues in either direction, including private encodes", async () => {
+    createInput();
+    const tmp = join(home, "other");
+    mkdirSync(tmp);
+    const other = (...args: string[]) => run("env", "TMPDIR=" + tmp, process.execPath, cli, ...args);
+    const main = heldEncode("-i", "input.mkv", "shared.webm");
+    await withQueue(main, async () => {
+      await waitUntil(() => existsSync(join(home, "ready")));
+      main.kill("SIGKILL");
+    });
+    rmSync(join(home, "ready"));
+    const privateQueue = heldEncode("--no-log-file", "-i", "input.mkv", "private.webm");
+    await withQueue(privateQueue, async () => {
+      await waitUntil(() => existsSync(join(home, "ready")));
+      expect(other("--restore-queue").status).toBe(1);
+      expect(other("--discard-recovery").status).toBe(1);
+      expect(pwebm("--queue").stdout).toContain("private.webm");
+    });
+
+    rmSync(join(home, "ready"));
+    const restore = heldEncode("--restore-queue");
+    await withQueue(restore, async () => {
+      await waitUntil(() => existsSync(join(home, "ready")));
+      const encode = ["-i", "input.mkv", "shared.webm"];
+      for (const args of [encode, ["--no-retry", ...encode], [...encode, "-ep", "-metadata", "title=private"]]) {
+        const refused = other(...args);
+        expect(refused.status, refused.stderr).toBe(1);
+        expect(refused.stderr).toMatch(/queue/i);
+        expect(existsSync(join(home, "shared.webm"))).toBe(false);
+      }
+      expect(run("env", "TMPDIR=" + tmp, "HOME=" + tmp, process.execPath, cli,
+        "-i", "input.mkv", "independent.webm").status).toBe(0);
+      expect(pwebm("--queue").stdout).toContain("shared.webm");
+      writeFileSync(join(home, "release"), "");
+      expect(await restore.exited).toBe(0);
+    });
+    expectVideo("shared.webm", "vp9");
+    expect(pwebm("--history").stdout.trim().split("\n")).toHaveLength(1);
+  }, 20_000);
+
+  test("recovery treats destination lookup errors as failed requests and continues", async () => {
+    createInput();
+    const dir = join(home, "loop");
+    mkdirSync(dir);
+    const main = heldEncode("-i", "input.mkv", "first.webm");
+    await withQueue(main, async () => {
+      for (const file of ["loop/clip.mkv", "x".repeat(300) + ".mkv", "last.mkv"]) {
+        expect(pwebm("-i", "input.mkv", "-c:v", "ffv1", file).status).toBe(0);
+      }
+      rmSync(dir, { recursive: true });
+      symlinkSync("loop", dir);
+      writeFileSync(join(home, "release"), "");
+      expect(await main.exited).toBe(1);
+      expect(await main.stderr.text()).not.toMatch(/uncaught|unhandled/i);
+    });
+    expectVideo("last.mkv", "ffv1");
+    expect(pwebm("--history").stdout.match(/failed/g)).toHaveLength(2);
+    expect(pwebm("--recovery").stdout.trim()).toBe("No unfinished requests.");
+  });
+
+  test.each(["original", "restored", "direct"])("recovery retains an ambiguous %s publication on directory sync failure", async kind => {
+    createInput();
+    const file = kind === "direct" ? "existing.mkv" : "clip.webm";
+    const args = ["-i", "input.mkv", file];
+    if (kind === "direct") {
+      writeFileSync(join(home, file), "old");
+      args.push("-c:v", "ffv1");
+    }
+    if (kind === "restored") {
+      const main = heldEncode(...args);
+      await withQueue(main, async () => {
+        await waitUntil(() => existsSync(join(home, "ready")));
+        main.kill("SIGKILL");
+      });
+    }
+    // Fail the real directory flush after a file flush and visible publication.
+    writeFileSync(join(home, "fault.js"), `
+import fs from "node:fs";
+const sync = fs.fsyncSync;
+let synced = false;
+fs.fsyncSync = fd => {
+  if (fs.fstatSync(fd).isDirectory() && synced && fs.existsSync("${file}")) {
+    throw Object.assign(new Error("synthetic directory failure"), { code: "EIO" });
+  }
+  sync(fd);
+  synced = true;
+};
+`);
+    const result = run(process.execPath, "--preload", "./fault.js", cli,
+      ...kind === "restored" ? ["--restore-queue"] : args);
+    expect(result.status, result.stderr).toBe(1);
+    expect(result.stderr).toContain("synthetic directory failure");
+    expectVideo(file, kind === "direct" ? "ffv1" : "vp9");
+    rmSync(join(home, file));
+    expect(pwebm("--recovery").stdout).toMatch(/blocked .*sync/i);
+    expect(pwebm("--restore-queue").status).toBe(1);
+    expect(pwebm("--history").stdout.trim()).toBe("No encoding history.");
+  });
+
+  test("recovery ignores the old pause state of a blocked request after a second crash", async () => {
+    createInput();
+    const main = heldEncode("-i", "input.mkv", "first.webm");
+    await withQueue(main, async () => {
+      expect(pwebm("-i", "input.mkv", "taken.webm").status).toBe(0);
+      expect(pwebm("--pause-queue").status).toBe(0);
+      main.kill("SIGKILL");
+    });
+    writeFileSync(join(home, "taken.webm"), "original");
+    rmSync(join(home, "ready"), { force: true });
+    const restore = heldEncode("--restore-queue");
+    await withQueue(restore, async () => {
+      await waitUntil(() => pwebm("--queue").stdout.includes("paused"));
+      expect(pwebm("--resume-queue").status).toBe(0);
+      await waitUntil(() => existsSync(join(home, "ready")));
+      restore.kill("SIGKILL");
+    });
+    const listing = pwebm("--recovery").stdout;
+    expect(listing).toContain("blocked  taken.webm");
+    expect(listing).not.toContain("paused");
+    expect(pwebm("--restore-queue").status).toBe(0);
+    expectVideo("first.webm", "vp9");
+  });
+
+  test("recovery rejects submissions from clients already connected when the queue drains", async () => {
+    createInput();
+    const main = heldEncode("-i", "input.mkv", "first.webm");
+    await withQueue(main, async () => {
+      const path = join(home, "pwebm.sock");
+      const clients = ["enqueue", "retry"].map(() => createConnection(path));
+      try {
+        await Promise.all(clients.map(socket => new Promise<void>((resolve, reject) => {
+          socket.once("connect", resolve).once("error", reject);
+        })));
+        writeFileSync(join(home, "release"), "");
+        await waitUntil(() => !existsSync(path));
+        for (const [index, socket] of clients.entries()) {
+          const reply = new Promise<string>(resolve => {
+            let text = "";
+            socket.on("data", chunk => text += chunk);
+            socket.on("close", () => resolve(text));
+          });
+          socket.write(JSON.stringify({
+            type: index ? "retry" : "enqueue",
+            data: {
+              inputs: [{ file: "input.mkv" }], output: { file: "late.webm" },
+              retry: index ? { id: 1, sources: ["1:2:3:4:5"] } : undefined,
+            },
+          }));
+          expect(JSON.parse(await reply).success).toBe(false);
+        }
+      } finally {
+        for (const socket of clients) socket.destroy();
+      }
+      expect(await main.exited).toBe(0);
+    });
+    expect(pwebm("--recovery").stdout.trim()).toBe("No unfinished requests.");
+    expect(existsSync(join(home, "late.webm"))).toBe(false);
+  });
+
+  test.each(["empty", "hard link"])("recovery leaves an existing private %s file untouched", kind => {
+    createInput();
+    configure("");
+    const path = join(home, ".config/pwebm/recovery.sqlite");
+    const other = join(home, "unrelated");
+    if (kind === "hard link") {
+      expect(pwebm("-i", "input.mkv", "first.webm").status).toBe(0);
+      linkSync(path, other);
+    } else {
+      writeFileSync(path, "", { mode: 0o600 });
+    }
+    const before = readFileSync(path);
+    const result = pwebm("-i", "input.mkv", "clip.webm");
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr).toContain("Could not save queue recovery");
+    expect(pwebm("--discard-recovery").status).toBe(1);
+    expect(readFileSync(path)).toEqual(before);
+    if (kind === "hard link") expect(readFileSync(other)).toEqual(before);
+    expectVideo("clip.webm", "vp9");
+  });
+
+  test("recovery protects an originally absent MKV while waiting and preserves an existing target", async () => {
+    createInput();
+    writeFileSync(join(home, "existing.mkv"), "old");
+    const main = heldEncode("-i", "input.mkv", "-c:v", "ffv1", "new.mkv");
+    await withQueue(main, async () => {
+      expect(pwebm("-i", "input.mkv", "-c:v", "ffv1", "existing.mkv").status).toBe(0);
+      writeFileSync(join(home, "new.mkv"), "new arrival");
+      writeFileSync(join(home, "release"), "");
+      expect(await main.exited).toBe(1);
+    });
+    expect(readFileSync(join(home, "new.mkv"), "utf8")).toBe("new arrival");
+    expectVideo("existing.mkv", "ffv1");
+  });
+
+  test("recovery can restart an unpublished job if its old destination was removed", async () => {
+    createInput();
+    writeFileSync(join(home, "previous.mkv"), "old");
+    const main = heldEncode("-i", "input.mkv", "-c:v", "ffv1", "previous.mkv");
+    await withQueue(main, async () => {
+      await waitUntil(() => existsSync(join(home, "ready")));
+      main.kill("SIGKILL");
+    });
+    rmSync(join(home, "previous.mkv"));
+    expect(pwebm("--restore-queue").status).toBe(0);
+    expectVideo("previous.mkv", "ffv1");
+    expect(pwebm("--recovery").stdout.trim()).toBe("No unfinished requests.");
+  });
+
+  test("recovery rechecks queued MKV symlinks and their targets before overwriting", async () => {
+    createInput();
+    const main = heldEncode("-i", "input.mkv", "first.webm");
+    const enqueue = (file: string) => expect(pwebm("-i", "input.mkv", "-c:v", "ffv1", file).status).toBe(0);
+    await withQueue(main, async () => {
+      for (const name of ["dangling", "replaced", "relinked", "unchanged"]) {
+        if (name !== "dangling") writeFileSync(join(home, name), "previous");
+        symlinkSync(name, join(home, name + ".mkv"));
+        enqueue(name + ".mkv");
+      }
+      writeFileSync(join(home, "dangling"), "late arrival");
+      renameSync(join(home, "replaced"), join(home, "old"));
+      writeFileSync(join(home, "replaced"), "replacement");
+      renameSync(join(home, "relinked.mkv"), join(home, "old-link"));
+      symlinkSync("relinked", join(home, "relinked.mkv"));
+      enqueue("last.mkv");
+      writeFileSync(join(home, "release"), "");
+      expect(await main.exited).toBe(1);
+    });
+    expect(readFileSync(join(home, "dangling"), "utf8")).toBe("late arrival");
+    expect(readFileSync(join(home, "replaced"), "utf8")).toBe("replacement");
+    expect(readFileSync(join(home, "old"), "utf8")).toBe("previous");
+    expect(readFileSync(join(home, "relinked"), "utf8")).toBe("previous");
+    for (const name of ["dangling", "replaced", "relinked", "unchanged"]) {
+      expect(readlinkSync(join(home, name + ".mkv"))).toBe(name);
+    }
+    expectVideo("unchanged.mkv", "ffv1");
+    expectVideo("last.mkv", "ffv1");
+    expect(pwebm("--recovery").stdout.match(/blocked/g)).toHaveLength(3);
+  }, 15_000);
+
+  test.each(["original", "restored", "retry"])("recovery detects unsupported hard links before encoding (%s)", async kind => {
+    createInput();
+    const args = ["-i", "input.mkv", "-c:v", "ffv1", "out.mkv"];
+    if (kind === "restored") {
+      const main = heldEncode(...args);
+      await withQueue(main, async () => {
+        await waitUntil(() => existsSync(join(home, "ready")));
+        main.kill("SIGKILL");
+      });
+    } else if (kind === "retry") {
+      expect(pwebm("-i", "input.mkv", "first.webm").status).toBe(0);
+    }
+    const bin = join(home, "bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "ffmpeg"), `#!/bin/sh
+if [ "$2" != -version ]; then touch encoding; fi
+exec "$FFMPEG" "$@"
+`, { mode: 0o700 });
+    writeFileSync(join(home, "no-links.js"), `
+import fs from "node:fs";
+fs.linkSync = () => {
+  throw Object.assign(new Error("unsupported operation"), { code: "EOPNOTSUPP" });
+};
+`);
+    const noLinks = (...args: string[]) => run("env", "FFMPEG=" + Bun.which("ffmpeg"),
+      "PATH=" + bin + ":" + process.env.PATH, process.execPath, "--preload", "./no-links.js", cli, ...args);
+    const input = readFileSync(join(home, "input.mkv"));
+    const result = kind === "restored" ? noLinks("--restore-queue")
+      : kind === "retry" ? noLinks("--retry", "1", "out.mkv") : noLinks(...args);
+    expect(result.status, result.stderr).toBe(1);
+    expect(existsSync(join(home, "encoding"))).toBe(false);
+    expect(result.stderr).toMatch(/hard links/i);
+    expect(existsSync(join(home, "out.mkv"))).toBe(false);
+    expect(readFileSync(join(home, "input.mkv"))).toEqual(input);
+    expect(readdirSync(home).filter(name => name.startsWith(".pwebm-"))).toEqual([]);
+    if (kind === "restored") expect(pwebm("--recovery").stdout).toMatch(/blocked +out.mkv.*hard links/i);
+    if (kind === "original") {
+      expect(noLinks("-i", "input.mkv", "ordinary.webm").status).toBe(0);
+      expectVideo("ordinary.webm", "vp9");
+      writeFileSync(join(home, "out.mkv"), "old");
+      expect(noLinks(...args).status).toBe(0);
+      expectVideo("out.mkv", "ffv1");
+    }
+  }, 15_000);
 
   test("one subscription follows live queue changes and closes with the main instance", async () => {
     const main = holdQueue();
@@ -1844,7 +2446,7 @@ wait_for_file finish
     writeFileSync(join(home, "ffmpeg"), `#!/bin/sh
 set -eu
 for arg in "$@"; do
-  if [ "$arg" = first.mkv ]; then
+  if [ "$arg" = ffv1 ]; then
     printf 'total_size=1024\nout_time_us=500000\nprogress=continue\n'
     touch ready
     while [ ! -f release ]; do

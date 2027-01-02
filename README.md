@@ -87,12 +87,15 @@ If you omit the output file, pwebm generates a name from the Unix timestamp in m
 | `-kill` | Stop the active encode and discard pending requests. |
 | `--mpv-bridge` | Print the bundled bridge path for the [mpv helper](mpv/README.md#installation), or nothing when unavailable. |
 | `-status` | Print the [queue status](#queue-status) as JSON and exit. |
+| `--recovery` | [Inspect unfinished requests](#recover-an-interrupted-queue) after an unexpected exit. |
+| `--restore-queue` | Restart the eligible requests in order. |
+| `--discard-recovery` | Forget all unfinished requests, keeping media and history. |
 | `--history` | List [encoding history](#encoding-history), newest first. |
 | `--show ID` | Inspect a saved result by history ID. |
 | `--retry ID` | [Queue a saved request again](#retry-an-encode), optionally changing settings or the output name. |
-| `--no-retry` | Keep the result without saving retry settings. |
+| `--no-retry` | Keep the result without saving retry or recovery settings. |
 | `--clear-history` | Clear results and retry settings. Media files are unaffected. |
-| `--no-history` | Skip history for this request. |
+| `--no-history` | Skip history and recovery for this request. |
 | `--queue` | [List active and waiting requests](#manage-the-queue) and their IDs. |
 | `--cancel ID` | Stop one active request or remove one waiting request. |
 | `--prioritize ID` | Move a waiting request to the front of the line. |
@@ -112,7 +115,7 @@ If you omit the output file, pwebm generates a name from the Unix timestamp in m
 | `-sl`, `--size-limit` | Set the [WebM size limit](#webm-size-limits) in MiB. Defaults to `4`. Use `0` to disable it. |
 | `--video-path` | Set the directory for generated filenames. Defaults to `~/Movies/pwebm/` on macOS and `~/Videos/pwebm/` elsewhere. An explicit output path takes precedence. |
 | `--progress-details` | Show the codec and encoding settings above [terminal progress](#terminal-progress). |
-| `--no-log-file` | Disable [file logging](#logging) for this process. Terminal output stays visible. |
+| `--no-log-file` | Skip [file logging](#logging) for this process. Exclude this request from history and recovery. |
 | `-ep`, `--extra-params` | Pass all remaining arguments directly to FFmpeg. Put this option last. Extra arguments can override defaults. |
 
 ### Codecs and subtitles
@@ -155,7 +158,7 @@ For regular local WebM files, pwebm writes each attempt in a temporary directory
 
 With a positive limit and a known duration, a local `file:` destination gets the same protection. For example, `pwebm -i input.mkv -sl 2 file:clip.webm` checks the completed file against 2 MiB. If the duration is unknown, use a plain path such as `clip.webm` or supply an output stop time after the inputs with `-to`.
 
-Pipes, devices and other FFmpeg protocols require direct output. pwebm rejects them before encoding when a WebM limit is enabled, even with `-to`. Use `--size-limit 0` for direct output. Unlimited `file:` destinations and single-pass encodes also write directly. Direct writes cannot be rolled back on failure.
+Pipes, devices and other FFmpeg protocols require direct output. pwebm rejects them before encoding when a WebM limit is enabled, even with `-to`. Use `--size-limit 0` for direct output. Unlimited `file:` destinations also write directly. For single-pass encodes, pwebm stages retries, restored jobs and new outputs saved for recovery. Other single-pass encodes write directly, including ordinary requests to overwrite existing files. Direct writes cannot be rolled back on failure.
 
 ### Examples
 
@@ -212,8 +215,77 @@ Run `pwebm --queue` in another terminal. For example, two episodes and a short c
 Use `pwebm --prioritize 3` to encode the clip as soon as the current episode finishes. The other waiting requests keep their relative order. For generated outputs the list shows the first input name. IDs stay with each request until it leaves the queue and restart at 1 in a new main instance. Check the list again before acting on an old ID.
 
 - `pwebm --pause-queue` lets the active request finish all passes and retries. New requests can still join. Run `pwebm --resume-queue` to continue. An empty queue exits even when paused.
-- `pwebm --cancel 2` removes just that request. Cancelling an active encode stops FFmpeg. Staged WebMs preserve an existing destination, but direct outputs such as MKVs can be left incomplete. Use `pwebm -kill` to stop the whole queue.
+- `pwebm --cancel 2` removes just that request. Cancelling an active encode stops FFmpeg. Staged outputs preserve an existing destination. Direct outputs, including ordinary MKVs written over existing files, can be left incomplete. Use `pwebm -kill` to stop the whole queue.
 - Controls apply immediately to the running instance. Check dependencies before cancelling or reordering. If one request reads another’s output, keep the producer first.
+
+## Recover an interrupted queue
+
+After a crash, forced exit or power loss, wait until the live queue has stopped.
+Run `pwebm --recovery` to see which clips were interrupted, waiting or blocked.
+Nothing restarts automatically. Starting an unrelated encode leaves unfinished
+requests saved.
+
+- Run `pwebm --restore-queue` to restart eligible clips from the beginning,
+  using the same output names and queue order, including priority changes.
+  A paused queue stays paused. Run `pwebm --resume-queue` in another terminal.
+- Run `pwebm --discard-recovery` to forget **all** unfinished work.
+  This leaves media, history and diagnostic logs alone.
+- `--cancel` removes the selected job from recovery. `-kill`, Ctrl+C, SIGTERM and
+  SIGHUP deliberately stop the live queue and forget its jobs.
+
+pwebm rechecks inputs, external subtitles and destinations. **Restored jobs
+never overwrite files.** They publish through a hard link on the destination
+filesystem. Missing or changed inputs, changed output directories, existing
+files and duplicate destinations can block individual requests. Restore skips
+blocked jobs and keeps the reason available until you discard recovery. It exits
+with an error if nothing can restart. Submit a replacement manually if needed.
+
+For saved jobs, pwebm syncs a completed staged file before publishing it,
+then syncs the destination directory where supported. For direct writes to
+existing regular files it syncs the file and directory after encoding.
+Windows skips directory sync. Power-loss protection depends on the platform,
+filesystem and storage hardware.
+
+A crash or sync failure during publication can leave a completed file without
+a history entry. Check the destination before resubmitting. pwebm treats
+uncertain publication as blocked even if the output has since moved. A forced
+exit can leave temporary `.pwebm-*` directories or two-pass logs. Recovery
+never reuses or removes them.
+
+### Recovery storage and privacy
+
+Recovery is on by default for eligible CLI and mpv requests. It uses the
+[same settings and local-file restrictions as manual retry](#retry-an-encode).
+Inputs and the output directory must already exist when you submit the job.
+Streams, arbitrary filters and unsupported extra arguments are excluded.
+Eligible new single-pass outputs are staged beside their destinations so a
+crash leaves the intended name available. These jobs, manual retries and
+restored jobs require hard links. Before encoding, pwebm tests hard links in
+a private staging directory. If the check fails, choose another destination
+on a filesystem that supports hard links. The queue continues with later
+jobs. A restored request stays blocked for inspection.
+
+pwebm still checks for a collision when publishing. For an ordinary saved
+single-pass job that would overwrite an existing file, pwebm rechecks that
+file before starting FFmpeg. If the destination is a symbolic link, both the
+link and its target must exist and remain unchanged while the request waits.
+
+pwebm saves absolute paths, file metadata, encoding settings and queue state in
+`~/.config/pwebm/recovery.sqlite`. This file is unencrypted. On Unix it must be
+a regular file owned by you with no access for other users. pwebm rejects
+multiple hard links to the database. Only one main instance can own the
+recovery store, even with separate temporary directories or privacy opt-outs.
+If initial storage fails for other reasons, ordinary encoding continues
+with a warning. If a later change cannot be saved safely,
+pwebm can refuse a queue command or stop before publishing. Check the store
+and its permissions before trying again.
+
+Set `saveQueue = false` to stop saving new requests. `--no-retry`,
+`saveRetry = false`, `--no-history`, `historyLimit = 0` and `--no-log-file`
+also disable recovery wherever they disable retry storage. Starting a queue
+with `--no-log-file` disables recovery for the whole queue. Existing recovery
+records survive configuration changes and `--clear-history`. Use
+`--discard-recovery` to delete them.
 
 ## Queue status
 
@@ -348,13 +420,13 @@ and filter graphs are excluded.
 
 By default, pwebm appends diagnostic messages and FFmpeg arguments to `~/.config/pwebm/pwebm.log`. You can follow the log with `tail -f`. Arrange log rotation separately if needed.
 
-Use `--no-log-file` to skip file logging for one invocation while keeping terminal progress and errors visible.
+Use `--no-log-file` to skip file logging for one invocation and disable history and recovery for that request. Terminal progress and errors stay visible.
 
 ```bash
 pwebm --no-log-file -i input.mkv clip.webm
 ```
 
-The main instance controls logging for the encodes it runs. For a later invocation, the flag suppresses the submitting process’s log and the request’s history entry. The main instance can still log the encode. To disable file logging across invocations, set `noLogFile = true` in the configuration file before starting the queue.
+The main instance controls logging for the encodes it runs. For a later invocation, the flag suppresses the submitting process’s log and the request’s history and recovery entries. The main instance can still log the encode. To disable file logging across invocations, set `noLogFile = true` in the configuration file before starting the queue.
 
 ## Configuration file
 
@@ -370,6 +442,7 @@ Set defaults in `~/.config/pwebm/config.toml`. Command-line options override the
 | `sizeLimit` | `--size-limit` |
 | `videoPath` | `--video-path` |
 | `progressDetails` | `--progress-details` |
+| `saveQueue` | Save eligible unfinished requests for explicit recovery. Default `true`. |
 | `saveRetry` | `--no-retry` disables saving for this request. Default `true`. |
 | `historyLimit` | Configuration only. Default 100. |
 | `noLogFile` | `--no-log-file` |

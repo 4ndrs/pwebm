@@ -1,3 +1,4 @@
+import { lstatSync, statSync } from "node:fs";
 import os from "os";
 import path from "path";
 
@@ -41,6 +42,18 @@ export const expandHome = <T extends string | undefined>(value: T) => {
 // Let the filesystem follow symlinks before interpreting any ".." segments.
 export function fromCwd(file: string, cwd: string) {
   return path.isAbsolute(file) ? file : cwd + path.sep + file;
+}
+
+// An unchanged symlink may now point at a different file. A dangling
+// symlink never grants permission to overwrite a file that appears later.
+export function outputIdentity(file: string) {
+  const entry = lstatSync(file, { bigint: true, throwIfNoEntry: false });
+  if (!entry) return;
+  const target = entry.isSymbolicLink()
+    ? statSync(file, { bigint: true, throwIfNoEntry: false })
+    : entry;
+  if (!target) return;
+  return [entry.dev, entry.ino, entry.ctimeNs, target.dev, target.ino, target.ctimeNs].join(":");
 }
 
 export function hasProtocol(file: string) {
